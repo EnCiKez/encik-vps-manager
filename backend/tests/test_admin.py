@@ -204,7 +204,7 @@ def test_services_endpoint_returns_read_only_systemd_status(client, monkeypatch)
         'run',
         lambda *args, **kwargs: SimpleNamespace(
             returncode=0,
-            stdout='nginx.service loaded active running A high performance web server\\nssh.service loaded active running OpenSSH server\\n',
+            stdout='nginx.service loaded active running A high performance web server\nssh.service loaded active running OpenSSH server\n',
             stderr='',
         ),
     )
