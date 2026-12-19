@@ -397,10 +397,14 @@ def list_files(request: Request, path: str = "", limit: int = 200):
                 break
     except PermissionError:
         raise HTTPException(403, "Brak uprawnień systemowych do odczytu katalogu")
+    relative_path = target.relative_to(root)
+    current_path = "" if relative_path == Path(".") else str(relative_path)
+    parent_relative = target.parent.relative_to(root) if target != root else None
+    parent_path = "" if parent_relative == Path(".") else str(parent_relative) if parent_relative is not None else None
     return {
         "root": str(root),
-        "path": str(target.relative_to(root)),
-        "parent": str(target.parent.relative_to(root)) if target != root else None,
+        "path": current_path,
+        "parent": parent_path,
         "entries": entries,
         "count": len(entries),
     }
