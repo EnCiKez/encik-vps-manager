@@ -166,6 +166,7 @@ def init_db():
             )"""
         )
         db.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_login_ip_window ON login_ip_attempts(window_started)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at)")
         db.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
         email = os.getenv("ENCiK_OWNER_EMAIL", "").strip().lower()
@@ -287,6 +288,7 @@ def login(data: LoginInput, response: Response, request: Request):
     now = int(time.time())
     client_ip = request.client.host if request.client else "unknown"
     with db_connect() as db:
+        db.execute("DELETE FROM login_ip_attempts WHERE window_started < ?", (now - 900,))
         ip_attempt = db.execute(
             "SELECT failures,window_started,locked_until FROM login_ip_attempts WHERE ip=?",
             (client_ip,),
