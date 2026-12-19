@@ -23,3 +23,6 @@
 
 .backup-actions{display:flex;align-items:center;gap:8px}.backup-actions .admin-primary{white-space:nowrap}
 @media(max-width:520px){.backup-actions{width:100%;flex-wrap:wrap}.backup-actions .admin-primary{flex:1}}
+
+.database-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}.database-summary article{padding:15px;border:1px solid #ffffff14;border-radius:8px;background:#111723}.database-summary small{display:block;color:#7f8ba5;font:8px 'DM Mono';letter-spacing:.8px;margin-bottom:8px}.database-summary b{font:15px 'Space Grotesk';color:#dbe5f5}
+@media(max-width:700px){.database-summary{grid-template-columns:1fr 1fr}}@media(max-width:420px){.database-summary{grid-template-columns:1fr}}
