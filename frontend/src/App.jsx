@@ -259,7 +259,7 @@ function FileManagerView(){
   catch(e){setMessage(e.message)}finally{setLoading(false)}
  },[]);
  useEffect(()=>{load("")},[load]);
- const bytes=n=>n===null?"—":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
+ const bytes=n=>n===null?"—":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":n<1073741824?(n/1048576).toFixed(1)+" MB":(n/1073741824).toFixed(2)+" GB";
  return <section className="admin-view">
   <div className="admin-heading"><div><div className="eyebrow">PLIKI / ODCZYT / OGRANICZONY KATALOG</div><h1>Menedżer plików</h1><p>Podgląd zawartości katalogu udostępnionego przez administratora.</p></div><button className="refresh-btn" onClick={()=>load(path)}><RefreshCw size={14}/> ODŚWIEŻ</button></div>
   <div className="file-toolbar"><div className="file-path"><HardDrive size={15}/><span>/ {path||"katalog główny"}</span></div><button className="admin-action" disabled={data?.parent===null||data?.parent===undefined} onClick={()=>load(data.parent)}><ArrowUp size={13}/> KATALOG WYŻEJ</button></div>
