@@ -94,7 +94,8 @@ def login(data:LoginInput,response:Response,request:Request):
             window_started=ip_attempt['window_started'] if ip_attempt and now-ip_attempt['window_started']<900 else now
             ip_locked=now+900 if ip_failures>=20 else 0
             db.execute('INSERT INTO login_ip_attempts(ip,failures,window_started,locked_until) VALUES(?,?,?,?) ON CONFLICT(ip) DO UPDATE SET failures=excluded.failures,window_started=excluded.window_started,locked_until=excluded.locked_until',(client_ip,ip_failures,window_started,ip_locked))
-            db.commit()  # Zachowaj licznik błędnych prób przed zwróceniem błędu.\n            raise HTTPException(401,'Nieprawidłowy e-mail lub hasło')
+            db.commit()  # Zachowaj licznik błędnych prób przed zwróceniem błędu.
+            raise HTTPException(401,'Nieprawidłowy e-mail lub hasło')
         db.execute('DELETE FROM login_attempts WHERE email=?',(email,))
         db.execute('DELETE FROM login_ip_attempts WHERE ip=?',(client_ip,))
         token=secrets.token_urlsafe(48); db.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',(token_hash(token),user['id'],now+TTL))
