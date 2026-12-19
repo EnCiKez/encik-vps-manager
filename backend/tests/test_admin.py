@@ -78,3 +78,24 @@ def test_role_permissions_endpoint(client):
     assert "monitoring.read" in permissions
     assert "services.manage" not in permissions
     assert "*" not in permissions
+
+
+def test_observer_permissions_are_enforced_by_api(client):
+    login(client)
+    created = client.post("/api/admin/users", json={
+        "email": "observer-api@example.com",
+        "password": "StrongObserverPassword!2026",
+        "role": "observer",
+    })
+    assert created.status_code == 200
+    client.post("/api/auth/logout")
+    login(client, "observer-api@example.com", "StrongObserverPassword!2026")
+    assert client.get("/api/system/metrics").status_code == 200
+    assert client.get("/api/admin/users").status_code == 403
+    assert client.get("/api/admin/audit").status_code == 403
+    denied = client.post("/api/admin/users", json={
+        "email": "blocked@example.com",
+        "password": "StrongBlockedPassword!2026",
+        "role": "operator",
+    })
+    assert denied.status_code == 403
