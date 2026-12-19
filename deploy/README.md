@@ -18,7 +18,7 @@ Nie wystawiaj panelu publicznie przed zakończeniem testów bezpieczeństwa, kon
 1. Utwórz użytkownika systemowego `encik` i katalog `/opt/encik-vps-manager`.
 2. Dodaj klucz SSH jako deploy key repozytorium z uprawnieniami tylko do odczytu.
 3. Sklonuj repozytorium do `/opt/encik-vps-manager`.
-4. Utwórz `/etc/encik-vps-manager.env` na podstawie `.env.example`. Ustaw silne, unikalne hasło właściciela, `ENCiK_COOKIE_SECURE=true`, `ENCiK_ENABLE_API_DOCS=false`, `ENCiK_ALLOWED_ORIGIN=https://control.encik.pl` oraz ścieżkę bazy danych. Ogranicz dostęp: `chmod 600 /etc/encik-vps-manager.env`.
+4. Utwórz `/etc/encik-vps-manager.env` na podstawie `.env.example`. Ustaw silne, unikalne hasło właściciela, `ENCiK_COOKIE_SECURE=true`, `ENCiK_ENABLE_API_DOCS=false`, `ENCiK_ALLOWED_ORIGIN=https://control.encik.pl` oraz ścieżkę bazy danych i katalogu plików (domyślnie `/var/www`). Ogranicz dostęp: `chmod 600 /etc/encik-vps-manager.env`.
 5. Zainstaluj zależności systemowe: Python venv, Node.js LTS, Nginx oraz Certbot z wtyczką Nginx.
 6. Zainstaluj usługę z `encik-vps-manager.service` do `/etc/systemd/system/`, a konfigurację Nginx z `control.encik.pl.nginx.conf` do `/etc/nginx/sites-available/`. Włącz konfigurację i sprawdź `nginx -t`.
 7. Wydaj certyfikat TLS: `sudo certbot --nginx -d control.encik.pl`. Sprawdź, czy Certbot skonfigurował przekierowanie HTTP na HTTPS.
