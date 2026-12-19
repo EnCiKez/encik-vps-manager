@@ -247,6 +247,8 @@ def test_site_access_is_restricted_to_assigned_domains(client):
     login(client, 'webmaster-sites@example.com', 'StrongSitesPassword!2026')
     visible = client.get('/api/sites').json()['sites']
     assert [site['domain'] for site in visible] == ['firma.example']
+    domains = client.get('/api/domains').json()['domains']
+    assert [domain['domain'] for domain in domains] == ['firma.example']
     assert client.get(f"/api/sites/{first.json()['site_id']}").status_code == 200
     assert client.get(f"/api/sites/{second.json()['site_id']}").status_code == 404
 
