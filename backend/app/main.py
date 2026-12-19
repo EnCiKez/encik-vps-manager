@@ -418,20 +418,31 @@ def create_backup(request: Request):
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     filename = f"encik-{stamp}-{secrets.token_hex(3)}.db"
     destination = BACKUP_DIR / filename
+    temporary = BACKUP_DIR / (filename + ".tmp")
     source_db = None
     target_db = None
+    check_db = None
     try:
         source_db = sqlite3.connect(DB_PATH, timeout=10)
-        target_db = sqlite3.connect(destination)
+        target_db = sqlite3.connect(temporary)
         source_db.backup(target_db)
         target_db.close()
         target_db = None
-        os.chmod(destination, 0o600)
+        check_db = sqlite3.connect(temporary)
+        integrity = check_db.execute("PRAGMA integrity_check").fetchone()[0]
+        check_db.close()
+        check_db = None
+        if integrity != "ok":
+            raise sqlite3.DatabaseError("Kontrola integralności kopii nie powiodła się")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, destination)
     except (sqlite3.Error, OSError) as exc:
         if target_db:
             target_db.close()
-        if destination.exists():
-            destination.unlink()
+        if check_db:
+            check_db.close()
+        temporary.unlink(missing_ok=True)
+        destination.unlink(missing_ok=True)
         raise HTTPException(500, "Nie udało się utworzyć kopii zapasowej") from exc
     finally:
         if source_db:
