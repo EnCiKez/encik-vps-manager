@@ -288,6 +288,7 @@ def test_file_manager_is_read_only_and_blocks_path_traversal(client, tmp_path, m
 
     listing = client.get('/api/files', params={'path': 'firma'})
     assert listing.status_code == 200
+    assert listing.json()['parent'] == ''
     entries = listing.json()['entries']
     assert [entry['name'] for entry in entries] == ['index.html']
     assert entries[0]['size'] > 0
