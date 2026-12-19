@@ -182,3 +182,13 @@ def test_failed_attempts_do_not_lock_the_target_account(client):
         'password': 'StrongOwnerPassword!2026',
     })
     assert successful.status_code == 200
+
+
+def test_state_changing_requests_reject_foreign_origins(client):
+    response = client.post(
+        '/api/auth/login',
+        headers={'Origin': 'https://attacker.example'},
+        json={'email': 'owner@example.com', 'password': 'WrongPassword!2026'},
+    )
+    assert response.status_code == 403
+    assert response.json()['detail'] == 'Niedozwolone źródło żądania'
