@@ -355,14 +355,19 @@ def test_scheduled_backup_script_creates_verified_private_copy(client, tmp_path,
         assert backup.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
 
 
-def test_user_can_change_password_and_keep_only_current_session(client):
+def test_user_can_change_password_and_revoke_all_old_sessions(client):
+    from fastapi.testclient import TestClient
+
     login(client)
-    changed = client.post('/api/auth/change-password', json={
-        'current_password': 'StrongOwnerPassword!2026',
-        'new_password': 'EvenStrongerOwnerPassword!2027',
-    })
-    assert changed.status_code == 200
-    assert client.get('/api/auth/me').status_code == 200
+    with TestClient(main.app) as other_session:
+        login(other_session)
+        changed = client.post('/api/auth/change-password', json={
+            'current_password': 'StrongOwnerPassword!2026',
+            'new_password': 'EvenStrongerOwnerPassword!2027',
+        })
+        assert changed.status_code == 200
+        assert client.get('/api/auth/me').status_code == 200
+        assert other_session.get('/api/auth/me').status_code == 401
     client.post('/api/auth/logout')
     old_login = client.post('/api/auth/login', json={
         'email': 'owner@example.com',
