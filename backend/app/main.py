@@ -13,7 +13,7 @@ COOKIE='encik_session'; TTL=28800
 SECURE=os.getenv('ENCiK_COOKIE_SECURE','false').lower()=='true'
 ORIGIN=os.getenv('ENCiK_ALLOWED_ORIGIN','http://localhost:5173')
 app=FastAPI(title='EnCiK VPS Manager API',version='0.3.0')
-app.add_middleware(CORSMiddleware,allow_origins=[ORIGIN],allow_credentials=True,allow_methods=['GET','POST'],allow_headers=['Content-Type'])
+app.add_middleware(CORSMiddleware,allow_origins=[ORIGIN],allow_credentials=True,allow_methods=['GET','POST','PUT','DELETE'],allow_headers=['Content-Type'])
 
 def db_connect():
     DB_PATH.parent.mkdir(parents=True,exist_ok=True)
@@ -52,12 +52,7 @@ class LoginInput(BaseModel):
 class UserCreate(BaseModel):
     email:EmailStr
     password:str=Field(min_length=14,max_length=200)
-    role:str=Field(pattern='^(administrator|operator|observer)$')
-class CustomRoleInput(BaseModel):
-    name:str=Field(min_length=3,max_length=40,pattern='^[a-zA-Z0-9_-]+$')
-    permissions:list[str]=Field(min_length=1,max_length=50)
-class AssignRoleInput(BaseModel):
-    role:str=Field(min_length=3,max_length=40)
+    role:str=Field(pattern='^(administrator|operator|observer)
 def current_user(request):
     token=request.cookies.get(COOKIE)
     if not token: raise HTTPException(401,'Wymagane logowanie')
@@ -99,23 +94,24 @@ def login(data:LoginInput,response:Response,request:Request):
             raise HTTPException(429,'Zbyt wiele prób logowania z tego adresu. Spróbuj ponownie za 15 minut.')
         if ip_attempt and now-ip_attempt['window_started']>=900:
             db.execute('DELETE FROM login_ip_attempts WHERE ip=?',(client_ip,))
+        attempt=db.execute('SELECT failures,locked_until FROM login_attempts WHERE email=?',(email,)).fetchone()
+        if attempt and attempt['locked_until']>now: raise HTTPException(429,'Za dużo prób logowania. Spróbuj ponownie za 15 minut.')
         user=db.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
         if not user or not user['active'] or not verify_password(data.password,user['password_hash']):
-            # Limit jest przypisany do źródłowego adresu IP, a nie do konta.
-            # Dzięki temu osoba trzecia nie może zablokować cudzego konta,
-            # wysyłając kilka błędnych haseł na znany adres e-mail.
+            failures=(attempt['failures'] if attempt else 0)+1; locked=now+900 if failures>=5 else 0
+            db.execute('INSERT INTO login_attempts(email,failures,locked_until) VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET failures=excluded.failures,locked_until=excluded.locked_until',(email,failures,locked))
             ip_failures=(ip_attempt['failures'] if ip_attempt and now-ip_attempt['window_started']<900 else 0)+1
             window_started=ip_attempt['window_started'] if ip_attempt and now-ip_attempt['window_started']<900 else now
             ip_locked=now+900 if ip_failures>=20 else 0
             db.execute('INSERT INTO login_ip_attempts(ip,failures,window_started,locked_until) VALUES(?,?,?,?) ON CONFLICT(ip) DO UPDATE SET failures=excluded.failures,window_started=excluded.window_started,locked_until=excluded.locked_until',(client_ip,ip_failures,window_started,ip_locked))
-            db.commit()
+            db.commit()  # Zachowaj licznik błędnych prób przed zwróceniem błędu.
             raise HTTPException(401,'Nieprawidłowy e-mail lub hasło')
         db.execute('DELETE FROM login_attempts WHERE email=?',(email,))
         db.execute('DELETE FROM login_ip_attempts WHERE ip=?',(client_ip,))
         token=secrets.token_urlsafe(48); db.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',(token_hash(token),user['id'],now+TTL))
         audit(db,user['id'],'logowanie','Poprawne logowanie')
     response.set_cookie(COOKIE,token,httponly=True,secure=SECURE,samesite='strict',max_age=TTL,path='/')
-    return {'user':{'email':user['email'],'role':db.execute('SELECT role_name FROM user_custom_roles WHERE user_id=?',(user['id'],)).fetchone()['role_name'] if db.execute('SELECT role_name FROM user_custom_roles WHERE user_id=?',(user['id'],)).fetchone() else user['role']},'expires_in':TTL}
+    return {'user':{'email':user['email'],'role':user['role']},'expires_in':TTL}
 @app.get('/api/auth/me')
 def me(request:Request): return {'user':current_user(request)}
 @app.post('/api/auth/logout')
@@ -140,7 +136,7 @@ def admin_summary(request:Request):
 @app.get('/api/admin/users')
 def list_users(request:Request):
     admin_user(request)
-    with db_connect() as db: rows=db.execute('SELECT users.id,users.email,COALESCE(user_custom_roles.role_name,users.role) AS role,users.active,users.created_at FROM users LEFT JOIN user_custom_roles ON user_custom_roles.user_id=users.id ORDER BY users.id').fetchall()
+    with db_connect() as db: rows=db.execute('SELECT id,email,role,active,created_at FROM users ORDER BY id').fetchall()
     return {'users':[dict(row) for row in rows]}
 @app.post('/api/admin/users')
 def create_user(data:UserCreate,request:Request):
@@ -180,92 +176,7 @@ def list_audit(request:Request):
 def auth_permissions(request:Request):
     """Uprawnienia bieżącego konta; źródłem prawdy pozostaje backend."""
     user=current_user(request)
-    return {'role':user['role'],'permissions':user_permissions(user)}
-
-
-@app.get('/api/admin/roles')
-def list_roles(request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    with db_connect() as db:
-        rows=db.execute('SELECT name,permissions_json,created_at,updated_at FROM custom_roles ORDER BY name').fetchall()
-    return {'roles':[{'name':row['name'],'permissions':json.loads(row['permissions_json']),'created_at':row['created_at'],'updated_at':row['updated_at']} for row in rows]}
-
-
-@app.post('/api/admin/roles')
-def create_role(data:CustomRoleInput,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    name=data.name.strip()
-    if name.lower() in {'owner','administrator','operator','observer'}:
-        raise HTTPException(400,'Ta nazwa jest zarezerwowana')
-    invalid=sorted(set(data.permissions)-set(AVAILABLE_PERMISSIONS))
-    if invalid: raise HTTPException(422,'Nieznane uprawnienia: '+', '.join(invalid))
-    now=datetime.now(timezone.utc).isoformat()
-    with db_connect() as db:
-        try:
-            db.execute('INSERT INTO custom_roles(name,permissions_json,created_by,created_at,updated_at) VALUES(?,?,?,?,?)',(name,json.dumps(sorted(set(data.permissions))),actor['id'],now,now))
-        except sqlite3.IntegrityError:
-            raise HTTPException(409,'Rola o tej nazwie już istnieje')
-        audit(db,actor['id'],'utworzenie_roli',name)
-    return {'status':'utworzono','name':name}
-
-
-@app.put('/api/admin/roles/{role_name}')
-def update_role(role_name:str,data:CustomRoleInput,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    if role_name.lower() in {'owner','administrator','operator','observer'} or data.name.lower() in {'owner','administrator','operator','observer'}:
-        raise HTTPException(400,'Nie można modyfikować ról systemowych')
-    invalid=sorted(set(data.permissions)-set(AVAILABLE_PERMISSIONS))
-    if invalid: raise HTTPException(422,'Nieznane uprawnienia: '+', '.join(invalid))
-    now=datetime.now(timezone.utc).isoformat()
-    with db_connect() as db:
-        if not db.execute('SELECT name FROM custom_roles WHERE name=?',(role_name,)).fetchone():
-            raise HTTPException(404,'Nie znaleziono roli')
-        if data.name.lower()!=role_name.lower():
-            if db.execute('SELECT name FROM custom_roles WHERE name=?',(data.name,)).fetchone():
-                raise HTTPException(409,'Rola o tej nazwie już istnieje')
-            assigned=db.execute('SELECT COUNT(*) AS n FROM user_custom_roles WHERE role_name=?',(role_name,)).fetchone()['n']
-            if assigned:
-                raise HTTPException(409,'Najpierw przypisz użytkownikom inną rolę, a potem zmień nazwę tej roli')
-        db.execute('UPDATE custom_roles SET name=?,permissions_json=?,updated_at=? WHERE name=?',(data.name,json.dumps(sorted(set(data.permissions))),now,role_name))
-        audit(db,actor['id'],'edycja_roli',role_name+' -> '+data.name)
-    return {'status':'zaktualizowano','name':data.name}
-
-
-@app.delete('/api/admin/roles/{role_name}')
-def delete_role(role_name:str,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    with db_connect() as db:
-        if not db.execute('SELECT name FROM custom_roles WHERE name=?',(role_name,)).fetchone():
-            raise HTTPException(404,'Nie znaleziono roli')
-        assigned=db.execute('SELECT COUNT(*) AS n FROM user_custom_roles WHERE role_name=?',(role_name,)).fetchone()['n']
-        if assigned: raise HTTPException(409,'Nie można usunąć roli przypisanej do użytkowników')
-        db.execute('DELETE FROM custom_roles WHERE name=?',(role_name,))
-        audit(db,actor['id'],'usuniecie_roli',role_name)
-    return {'status':'usunięto'}
-
-
-@app.put('/api/admin/users/{user_id}/role')
-def assign_user_role(user_id:int,data:AssignRoleInput,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może przypisywać role')
-    with db_connect() as db:
-        target=db.execute('SELECT id,email,role FROM users WHERE id=?',(user_id,)).fetchone()
-        if not target: raise HTTPException(404,'Nie znaleziono konta')
-        if target['role']=='owner': raise HTTPException(403,'Nie można zmieniać roli właściciela')
-        custom=db.execute('SELECT name FROM custom_roles WHERE name=?',(data.role,)).fetchone()
-        if custom:
-            db.execute('INSERT INTO user_custom_roles(user_id,role_name) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET role_name=excluded.role_name',(user_id,data.role))
-        elif data.role in {'administrator','operator','observer'}:
-            db.execute('DELETE FROM user_custom_roles WHERE user_id=?',(user_id,))
-            db.execute('UPDATE users SET role=? WHERE id=?',(data.role,user_id))
-        else:
-            raise HTTPException(404,'Nie znaleziono roli')
-        audit(db,actor['id'],'zmiana_roli_uzytkownika',target['email']+' / '+data.role)
-    return {'status':'zaktualizowano','role':data.role}
+    return {'role':user['role'],'permissions':permissions_for_role(user['role'])}
 )
 class CustomRoleInput(BaseModel):
     name:str=Field(min_length=3,max_length=40,pattern='^[a-zA-Z0-9_-]+
@@ -273,20 +184,12 @@ def current_user(request):
     token=request.cookies.get(COOKIE)
     if not token: raise HTTPException(401,'Wymagane logowanie')
     with db_connect() as db:
-        row=db.execute('SELECT users.id,users.email,COALESCE(user_custom_roles.role_name,users.role) AS role,users.active FROM sessions JOIN users ON users.id=sessions.user_id LEFT JOIN user_custom_roles ON user_custom_roles.user_id=users.id WHERE sessions.token_hash=? AND sessions.expires_at>=?',(token_hash(token),int(time.time()))).fetchone()
+        row=db.execute('SELECT users.id,users.email,users.role,users.active FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>=?',(token_hash(token),int(time.time()))).fetchone()
     if not row or not row['active']: raise HTTPException(401,'Sesja wygasła lub konto jest zablokowane')
     return {'id':row['id'],'email':row['email'],'role':row['role']}
-def user_permissions(user):
-    with db_connect() as db:
-        row=db.execute('SELECT custom_roles.permissions_json FROM user_custom_roles JOIN custom_roles ON custom_roles.name=user_custom_roles.role_name WHERE user_custom_roles.user_id=?',(user['id'],)).fetchone()
-    if row:
-        try: return json.loads(row['permissions_json'])
-        except (ValueError,TypeError): return []
-    return permissions_for_role(user['role'])
 def require_permission(request, permission):
     user=current_user(request)
-    permissions=user_permissions(user)
-    if '*' not in permissions and permission not in permissions:
+    if not has_permission(user['role'], permission):
         raise HTTPException(403,'Brak uprawnień do wykonania tej operacji')
     return user
 
@@ -352,7 +255,7 @@ def admin_summary(request:Request):
 @app.get('/api/admin/users')
 def list_users(request:Request):
     admin_user(request)
-    with db_connect() as db: rows=db.execute('SELECT users.id,users.email,COALESCE(user_custom_roles.role_name,users.role) AS role,users.active,users.created_at FROM users LEFT JOIN user_custom_roles ON user_custom_roles.user_id=users.id ORDER BY users.id').fetchall()
+    with db_connect() as db: rows=db.execute('SELECT id,email,role,active,created_at FROM users ORDER BY id').fetchall()
     return {'users':[dict(row) for row in rows]}
 @app.post('/api/admin/users')
 def create_user(data:UserCreate,request:Request):
@@ -392,92 +295,7 @@ def list_audit(request:Request):
 def auth_permissions(request:Request):
     """Uprawnienia bieżącego konta; źródłem prawdy pozostaje backend."""
     user=current_user(request)
-    return {'role':user['role'],'permissions':user_permissions(user)}
-
-
-@app.get('/api/admin/roles')
-def list_roles(request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    with db_connect() as db:
-        rows=db.execute('SELECT name,permissions_json,created_at,updated_at FROM custom_roles ORDER BY name').fetchall()
-    return {'roles':[{'name':row['name'],'permissions':json.loads(row['permissions_json']),'created_at':row['created_at'],'updated_at':row['updated_at']} for row in rows]}
-
-
-@app.post('/api/admin/roles')
-def create_role(data:CustomRoleInput,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    name=data.name.strip()
-    if name.lower() in {'owner','administrator','operator','observer'}:
-        raise HTTPException(400,'Ta nazwa jest zarezerwowana')
-    invalid=sorted(set(data.permissions)-set(AVAILABLE_PERMISSIONS))
-    if invalid: raise HTTPException(422,'Nieznane uprawnienia: '+', '.join(invalid))
-    now=datetime.now(timezone.utc).isoformat()
-    with db_connect() as db:
-        try:
-            db.execute('INSERT INTO custom_roles(name,permissions_json,created_by,created_at,updated_at) VALUES(?,?,?,?,?)',(name,json.dumps(sorted(set(data.permissions))),actor['id'],now,now))
-        except sqlite3.IntegrityError:
-            raise HTTPException(409,'Rola o tej nazwie już istnieje')
-        audit(db,actor['id'],'utworzenie_roli',name)
-    return {'status':'utworzono','name':name}
-
-
-@app.put('/api/admin/roles/{role_name}')
-def update_role(role_name:str,data:CustomRoleInput,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    if role_name.lower() in {'owner','administrator','operator','observer'} or data.name.lower() in {'owner','administrator','operator','observer'}:
-        raise HTTPException(400,'Nie można modyfikować ról systemowych')
-    invalid=sorted(set(data.permissions)-set(AVAILABLE_PERMISSIONS))
-    if invalid: raise HTTPException(422,'Nieznane uprawnienia: '+', '.join(invalid))
-    now=datetime.now(timezone.utc).isoformat()
-    with db_connect() as db:
-        if not db.execute('SELECT name FROM custom_roles WHERE name=?',(role_name,)).fetchone():
-            raise HTTPException(404,'Nie znaleziono roli')
-        if data.name.lower()!=role_name.lower():
-            if db.execute('SELECT name FROM custom_roles WHERE name=?',(data.name,)).fetchone():
-                raise HTTPException(409,'Rola o tej nazwie już istnieje')
-            assigned=db.execute('SELECT COUNT(*) AS n FROM user_custom_roles WHERE role_name=?',(role_name,)).fetchone()['n']
-            if assigned:
-                raise HTTPException(409,'Najpierw przypisz użytkownikom inną rolę, a potem zmień nazwę tej roli')
-        db.execute('UPDATE custom_roles SET name=?,permissions_json=?,updated_at=? WHERE name=?',(data.name,json.dumps(sorted(set(data.permissions))),now,role_name))
-        audit(db,actor['id'],'edycja_roli',role_name+' -> '+data.name)
-    return {'status':'zaktualizowano','name':data.name}
-
-
-@app.delete('/api/admin/roles/{role_name}')
-def delete_role(role_name:str,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    with db_connect() as db:
-        if not db.execute('SELECT name FROM custom_roles WHERE name=?',(role_name,)).fetchone():
-            raise HTTPException(404,'Nie znaleziono roli')
-        assigned=db.execute('SELECT COUNT(*) AS n FROM user_custom_roles WHERE role_name=?',(role_name,)).fetchone()['n']
-        if assigned: raise HTTPException(409,'Nie można usunąć roli przypisanej do użytkowników')
-        db.execute('DELETE FROM custom_roles WHERE name=?',(role_name,))
-        audit(db,actor['id'],'usuniecie_roli',role_name)
-    return {'status':'usunięto'}
-
-
-@app.put('/api/admin/users/{user_id}/role')
-def assign_user_role(user_id:int,data:AssignRoleInput,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może przypisywać role')
-    with db_connect() as db:
-        target=db.execute('SELECT id,email,role FROM users WHERE id=?',(user_id,)).fetchone()
-        if not target: raise HTTPException(404,'Nie znaleziono konta')
-        if target['role']=='owner': raise HTTPException(403,'Nie można zmieniać roli właściciela')
-        custom=db.execute('SELECT name FROM custom_roles WHERE name=?',(data.role,)).fetchone()
-        if custom:
-            db.execute('INSERT INTO user_custom_roles(user_id,role_name) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET role_name=excluded.role_name',(user_id,data.role))
-        elif data.role in {'administrator','operator','observer'}:
-            db.execute('DELETE FROM user_custom_roles WHERE user_id=?',(user_id,))
-            db.execute('UPDATE users SET role=? WHERE id=?',(data.role,user_id))
-        else:
-            raise HTTPException(404,'Nie znaleziono roli')
-        audit(db,actor['id'],'zmiana_roli_uzytkownika',target['email']+' / '+data.role)
-    return {'status':'zaktualizowano','role':data.role}
+    return {'role':user['role'],'permissions':permissions_for_role(user['role'])}
 )
     permissions:list[str]=Field(min_length=1,max_length=50)
 class AssignRoleInput(BaseModel):
@@ -486,20 +304,12 @@ def current_user(request):
     token=request.cookies.get(COOKIE)
     if not token: raise HTTPException(401,'Wymagane logowanie')
     with db_connect() as db:
-        row=db.execute('SELECT users.id,users.email,COALESCE(user_custom_roles.role_name,users.role) AS role,users.active FROM sessions JOIN users ON users.id=sessions.user_id LEFT JOIN user_custom_roles ON user_custom_roles.user_id=users.id WHERE sessions.token_hash=? AND sessions.expires_at>=?',(token_hash(token),int(time.time()))).fetchone()
+        row=db.execute('SELECT users.id,users.email,users.role,users.active FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>=?',(token_hash(token),int(time.time()))).fetchone()
     if not row or not row['active']: raise HTTPException(401,'Sesja wygasła lub konto jest zablokowane')
     return {'id':row['id'],'email':row['email'],'role':row['role']}
-def user_permissions(user):
-    with db_connect() as db:
-        row=db.execute('SELECT custom_roles.permissions_json FROM user_custom_roles JOIN custom_roles ON custom_roles.name=user_custom_roles.role_name WHERE user_custom_roles.user_id=?',(user['id'],)).fetchone()
-    if row:
-        try: return json.loads(row['permissions_json'])
-        except (ValueError,TypeError): return []
-    return permissions_for_role(user['role'])
 def require_permission(request, permission):
     user=current_user(request)
-    permissions=user_permissions(user)
-    if '*' not in permissions and permission not in permissions:
+    if not has_permission(user['role'], permission):
         raise HTTPException(403,'Brak uprawnień do wykonania tej operacji')
     return user
 
@@ -565,7 +375,7 @@ def admin_summary(request:Request):
 @app.get('/api/admin/users')
 def list_users(request:Request):
     admin_user(request)
-    with db_connect() as db: rows=db.execute('SELECT users.id,users.email,COALESCE(user_custom_roles.role_name,users.role) AS role,users.active,users.created_at FROM users LEFT JOIN user_custom_roles ON user_custom_roles.user_id=users.id ORDER BY users.id').fetchall()
+    with db_connect() as db: rows=db.execute('SELECT id,email,role,active,created_at FROM users ORDER BY id').fetchall()
     return {'users':[dict(row) for row in rows]}
 @app.post('/api/admin/users')
 def create_user(data:UserCreate,request:Request):
@@ -605,89 +415,4 @@ def list_audit(request:Request):
 def auth_permissions(request:Request):
     """Uprawnienia bieżącego konta; źródłem prawdy pozostaje backend."""
     user=current_user(request)
-    return {'role':user['role'],'permissions':user_permissions(user)}
-
-
-@app.get('/api/admin/roles')
-def list_roles(request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    with db_connect() as db:
-        rows=db.execute('SELECT name,permissions_json,created_at,updated_at FROM custom_roles ORDER BY name').fetchall()
-    return {'roles':[{'name':row['name'],'permissions':json.loads(row['permissions_json']),'created_at':row['created_at'],'updated_at':row['updated_at']} for row in rows]}
-
-
-@app.post('/api/admin/roles')
-def create_role(data:CustomRoleInput,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    name=data.name.strip()
-    if name.lower() in {'owner','administrator','operator','observer'}:
-        raise HTTPException(400,'Ta nazwa jest zarezerwowana')
-    invalid=sorted(set(data.permissions)-set(AVAILABLE_PERMISSIONS))
-    if invalid: raise HTTPException(422,'Nieznane uprawnienia: '+', '.join(invalid))
-    now=datetime.now(timezone.utc).isoformat()
-    with db_connect() as db:
-        try:
-            db.execute('INSERT INTO custom_roles(name,permissions_json,created_by,created_at,updated_at) VALUES(?,?,?,?,?)',(name,json.dumps(sorted(set(data.permissions))),actor['id'],now,now))
-        except sqlite3.IntegrityError:
-            raise HTTPException(409,'Rola o tej nazwie już istnieje')
-        audit(db,actor['id'],'utworzenie_roli',name)
-    return {'status':'utworzono','name':name}
-
-
-@app.put('/api/admin/roles/{role_name}')
-def update_role(role_name:str,data:CustomRoleInput,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    if role_name.lower() in {'owner','administrator','operator','observer'} or data.name.lower() in {'owner','administrator','operator','observer'}:
-        raise HTTPException(400,'Nie można modyfikować ról systemowych')
-    invalid=sorted(set(data.permissions)-set(AVAILABLE_PERMISSIONS))
-    if invalid: raise HTTPException(422,'Nieznane uprawnienia: '+', '.join(invalid))
-    now=datetime.now(timezone.utc).isoformat()
-    with db_connect() as db:
-        if not db.execute('SELECT name FROM custom_roles WHERE name=?',(role_name,)).fetchone():
-            raise HTTPException(404,'Nie znaleziono roli')
-        if data.name.lower()!=role_name.lower():
-            if db.execute('SELECT name FROM custom_roles WHERE name=?',(data.name,)).fetchone():
-                raise HTTPException(409,'Rola o tej nazwie już istnieje')
-            assigned=db.execute('SELECT COUNT(*) AS n FROM user_custom_roles WHERE role_name=?',(role_name,)).fetchone()['n']
-            if assigned:
-                raise HTTPException(409,'Najpierw przypisz użytkownikom inną rolę, a potem zmień nazwę tej roli')
-        db.execute('UPDATE custom_roles SET name=?,permissions_json=?,updated_at=? WHERE name=?',(data.name,json.dumps(sorted(set(data.permissions))),now,role_name))
-        audit(db,actor['id'],'edycja_roli',role_name+' -> '+data.name)
-    return {'status':'zaktualizowano','name':data.name}
-
-
-@app.delete('/api/admin/roles/{role_name}')
-def delete_role(role_name:str,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może zarządzać rolami')
-    with db_connect() as db:
-        if not db.execute('SELECT name FROM custom_roles WHERE name=?',(role_name,)).fetchone():
-            raise HTTPException(404,'Nie znaleziono roli')
-        assigned=db.execute('SELECT COUNT(*) AS n FROM user_custom_roles WHERE role_name=?',(role_name,)).fetchone()['n']
-        if assigned: raise HTTPException(409,'Nie można usunąć roli przypisanej do użytkowników')
-        db.execute('DELETE FROM custom_roles WHERE name=?',(role_name,))
-        audit(db,actor['id'],'usuniecie_roli',role_name)
-    return {'status':'usunięto'}
-
-
-@app.put('/api/admin/users/{user_id}/role')
-def assign_user_role(user_id:int,data:AssignRoleInput,request:Request):
-    actor=require_permission(request, 'users.manage')
-    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może przypisywać role')
-    with db_connect() as db:
-        target=db.execute('SELECT id,email,role FROM users WHERE id=?',(user_id,)).fetchone()
-        if not target: raise HTTPException(404,'Nie znaleziono konta')
-        if target['role']=='owner': raise HTTPException(403,'Nie można zmieniać roli właściciela')
-        custom=db.execute('SELECT name FROM custom_roles WHERE name=?',(data.role,)).fetchone()
-        if custom:
-            db.execute('INSERT INTO user_custom_roles(user_id,role_name) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET role_name=excluded.role_name',(user_id,data.role))
-        elif data.role in {'administrator','operator','observer'}:
-            db.execute('DELETE FROM user_custom_roles WHERE user_id=?',(user_id,))
-            db.execute('UPDATE users SET role=? WHERE id=?',(data.role,user_id))
-        else:
-            raise HTTPException(404,'Nie znaleziono roli')
-        audit(db,actor['id'],'zmiana_roli_uzytkownika',target['email']+' / '+data.role)
-    return {'status':'zaktualizowano','role':data.role}
+    return {'role':user['role'],'permissions':permissions_for_role(user['role'])}
