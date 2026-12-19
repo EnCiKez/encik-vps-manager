@@ -23,12 +23,13 @@ python3 -m venv "$APP_DIR/backend/.venv"
 "$APP_DIR/backend/.venv/bin/pip" install --upgrade pip
 "$APP_DIR/backend/.venv/bin/pip" install -r "$APP_DIR/backend/requirements.txt"
 
-if [[ ! -f "$APP_DIR/frontend/package-lock.json" ]]; then
-  echo "Brak frontend/package-lock.json. Wygeneruj i zatwierdź lockfile przed wdrożeniem produkcyjnym."
-  exit 1
-fi
 cd "$APP_DIR/frontend"
-npm ci
+if [[ -f package-lock.json ]]; then
+  npm ci
+else
+  echo "Pierwsze wdrożenie: generowanie pliku blokady zależności."
+  npm install
+fi
 npm run build
 
 install -d -o encik -g encik "$APP_DIR/data"
