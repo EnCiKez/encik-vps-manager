@@ -238,7 +238,7 @@ def startup():
 
 @app.get("/")
 def root():
-    return {"message": "EnCiK VPS Manager API", "docs": "/docs"}
+    return {"message": "EnCiK VPS Manager API", "docs": "/docs" if DOCS_ENABLED else None}
 
 
 @app.get("/api/health")
