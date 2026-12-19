@@ -467,11 +467,18 @@ def list_users(request: Request):
     with db_connect() as db:
         rows = db.execute(
             """SELECT users.id, users.email,
-                      COALESCE(user_custom_roles.role_name, users.role) AS role,
-                      users.active, users.created_at
+                      COALESCE(
+                        CASE WHEN user_custom_roles.expires_at IS NULL
+                                  OR user_custom_roles.expires_at > ?
+                             THEN user_custom_roles.role_name END,
+                        users.role
+                      ) AS role,
+                      users.active, users.created_at,
+                      user_custom_roles.expires_at AS role_expires_at
                FROM users
                LEFT JOIN user_custom_roles ON user_custom_roles.user_id = users.id
-               ORDER BY users.id"""
+               ORDER BY users.id""",
+            (datetime.now(timezone.utc).isoformat(),),
         ).fetchall()
     return {"users": [dict(row) for row in rows]}
 
@@ -710,11 +717,13 @@ def decide_approval(request_id: int, data: ApprovalDecision, request: Request):
             raise HTTPException(404, "Nie znaleziono wniosku")
         if item["status"] != "pending":
             raise HTTPException(409, "Ten wniosek został już rozpatrzony")
-        db.execute(
+        updated = db.execute(
             """UPDATE approval_requests
                SET status=?,decided_by=?,decision_note=?,decided_at=? WHERE id=? AND status='pending'""",
             (data.decision, actor["id"], data.note.strip(), now, request_id),
         )
+        if updated.rowcount != 1:
+            raise HTTPException(409, "Ten wniosek został już rozpatrzony")
         audit(db, actor["id"], "rozpatrzenie_wniosku",
               f"#{request_id} / {data.decision} / {item['operation']} / {item['target']}")
     return {"status": data.decision}
