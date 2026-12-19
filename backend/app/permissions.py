@@ -9,7 +9,7 @@ ROLE_PERMISSIONS = {
         "dashboard.read", "monitoring.read", "sites.read", "sites.manage",
         "services.read", "services.manage", "databases.read", "databases.manage",
         "domains.read", "domains.manage", "files.read", "files.write",
-        "backups.read", "backups.create", "audit.read",
+        "backups.read", "backups.create", "audit.read", "users.read",
     ],
     "operator": [
         "dashboard.read", "monitoring.read", "sites.read", "services.read",
