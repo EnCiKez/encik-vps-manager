@@ -20,3 +20,6 @@
 @media(max-width:700px){.site-form-grid{grid-template-columns:1fr}.site-check-list{grid-template-columns:1fr}}
 
 .file-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border:1px solid #ffffff16;border-radius:8px;background:#111723;margin-bottom:12px}.file-path{display:flex;align-items:center;gap:9px;color:#aab5cb;font:10px 'DM Mono';overflow-wrap:anywhere}.file-path svg{color:#5ce8df;flex-shrink:0}.file-entry{display:inline-flex;align-items:center;gap:8px;border:0;background:transparent;color:#cbd6e9;font:10px 'DM Sans';padding:0;cursor:pointer}.file-entry:disabled{cursor:default}.file-entry:not(:disabled):hover{color:#5ce8df}.file-entry svg{color:#8e9bb5;flex-shrink:0}.file-entry svg:last-child{color:#5ce8df}
+
+.backup-actions{display:flex;align-items:center;gap:8px}.backup-actions .admin-primary{white-space:nowrap}
+@media(max-width:520px){.backup-actions{width:100%;flex-wrap:wrap}.backup-actions .admin-primary{flex:1}}
