@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useState} from "react";
 import {Activity,Bot,ChevronRight,CircleHelp,Cpu,Database,Globe2,HardDrive,LayoutDashboard,LockKeyhole,Network,Server,Settings,ShieldCheck,TerminalSquare,LogOut,LoaderCircle,ArrowUpRight,Zap,RefreshCw,Users,Clock3,Gauge,Radio,Sparkles,Menu,X,ShieldAlert} from "lucide-react";
 const groups=[{name:"PRZEGLĄD",items:[["Pulpit",LayoutDashboard],["Monitoring",Activity]]},{name:"ZARZĄDZANIE",items:[["Asystent AI",Bot],["Terminal",TerminalSquare],["Menedżer plików",HardDrive],["Strony WWW",Globe2],["Usługi",Server],["Bazy danych",Database],["Sieć i domeny",Network]]},{name:"SYSTEM",items:[["Użytkownicy",Users],["Role i uprawnienia",ShieldCheck],["Historia działań",Clock3],["Ustawienia",Settings]]}];
-const roleName=r=>({owner:"Właściciel",administrator:"Administrator",operator:"Operator",observer:"Obserwator"})[r]||"Użytkownik";
+const roleName=r=>({owner:"Właściciel",administrator:"Administrator",operator:"Operator",observer:"Obserwator"})[r]||r||"Użytkownik";
 const uptime=s=>{if(!s)return "—";return Math.floor(s/86400)+"d "+Math.floor(s%86400/3600)+"h "+Math.floor(s%3600/60)+"m"};
 export default function App(){
 const[active,setActive]=useState("Pulpit"),[api,setApi]=useState("SPRAWDZANIE"),[user,setUser]=useState(null),[checking,setChecking]=useState(true),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[metrics,setMetrics]=useState(null),[now,setNow]=useState(new Date()),[mobile,setMobile]=useState(false);
