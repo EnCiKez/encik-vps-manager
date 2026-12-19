@@ -197,7 +197,7 @@ class AssignRoleInput(BaseModel):
     role: str = Field(min_length=3, max_length=40)
 class SiteCreate(BaseModel):
     name: str = Field(min_length=2, max_length=80)
-    domain: str = Field(min_length=4, max_length=253, pattern=r"^(?=.{1,253}$)([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$")
+    domain: str = Field(min_length=4, max_length=253, pattern=r"^([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$")
     root_path: str = Field(default="", max_length=255)
 class SiteAccessInput(BaseModel):
     site_ids: list[int] = Field(max_length=200)
