@@ -130,3 +130,13 @@ def toggle_user(user_id:int,request:Request):
         if not active: db.execute('DELETE FROM sessions WHERE user_id=?',(user_id,))
         audit(db,actor['id'],'zmiana_statusu_konta',target['email']+' / '+('aktywne' if active else 'zablokowane'))
     return {'active':bool(active)}
+
+
+@app.get('/api/admin/audit')
+def list_audit(request:Request):
+    admin_user(request)
+    with db_connect() as db:
+        rows=db.execute("""SELECT audit_logs.id,audit_logs.action,audit_logs.detail,audit_logs.created_at,users.email
+            FROM audit_logs LEFT JOIN users ON users.id=audit_logs.user_id
+            ORDER BY audit_logs.id DESC LIMIT 200""").fetchall()
+    return {'events':[dict(row) for row in rows]}
