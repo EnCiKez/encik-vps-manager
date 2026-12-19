@@ -12,6 +12,9 @@ ExecStart=/opt/encik-vps-manager/backend/.venv/bin/uvicorn app.main:app --host 1
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PYTHONUNBUFFERED=1
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
