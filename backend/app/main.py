@@ -183,6 +183,10 @@ class LoginInput(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=200)
 
+class PasswordChangeInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=14, max_length=200)
+
 
 class UserCreate(BaseModel):
     email: EmailStr
@@ -352,6 +356,35 @@ def logout(request: Request, response: Response):
         COOKIE, path="/", httponly=True, secure=SECURE, samesite="strict"
     )
     return {"status": "wylogowano"}
+
+
+@app.post("/api/auth/change-password")
+def change_password(data: PasswordChangeInput, request: Request):
+    user = current_user(request)
+    token = request.cookies.get(COOKIE)
+    if not token:
+        raise HTTPException(401, "Wymagane logowanie")
+    with db_connect() as db:
+        row = db.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
+        if not row or not verify_password(data.current_password, row["password_hash"]):
+            raise HTTPException(400, "Obecne hasło jest nieprawidłowe")
+        if verify_password(data.new_password, row["password_hash"]):
+            raise HTTPException(400, "Nowe hasło musi różnić się od obecnego")
+        db.execute(
+            "UPDATE users SET password_hash=? WHERE id=?",
+            (hash_password(data.new_password), user["id"]),
+        )
+        current_token_hash = token_hash(token)
+        db.execute(
+            "DELETE FROM sessions WHERE user_id=? AND token_hash<>?",
+            (user["id"], current_token_hash),
+        )
+        db.execute(
+            "UPDATE sessions SET expires_at=? WHERE token_hash=?",
+            (int(time.time()) + TTL, current_token_hash),
+        )
+        audit(db, user["id"], "zmiana_hasla", "Hasło zostało zmienione")
+    return {"status": "zaktualizowano", "sessions_revoked": True}
 
 
 @app.get("/api/auth/permissions")
