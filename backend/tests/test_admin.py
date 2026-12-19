@@ -269,3 +269,81 @@ def test_site_registry_rejects_invalid_domains_and_non_owner_changes(client):
         'name': 'Próba',
         'domain': 'proba.example',
     }).status_code == 403
+
+
+def test_custom_role_expiry_requires_timezone_and_future_date(client):
+    from datetime import datetime, timedelta, timezone
+
+    login(client)
+    client.post("/api/admin/roles", json={
+        "name": "temporary_webmaster",
+        "permissions": ["dashboard.read", "sites.read"],
+    })
+    client.post("/api/admin/users", json={
+        "email": "temporary@example.com",
+        "password": "StrongTemporaryPassword!2026",
+        "role": "observer",
+    })
+    user_id = next(
+        u["id"] for u in client.get("/api/admin/users").json()["users"]
+        if u["email"] == "temporary@example.com"
+    )
+    naive = client.put(f"/api/admin/users/{user_id}/role", json={
+        "role": "temporary_webmaster",
+        "expires_at": "2030-01-01T00:00:00",
+    })
+    assert naive.status_code == 422
+    expired = client.put(f"/api/admin/users/{user_id}/role", json={
+        "role": "temporary_webmaster",
+        "expires_at": "2020-01-01T00:00:00Z",
+    })
+    assert expired.status_code == 422
+    expiry = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+    assigned = client.put(f"/api/admin/users/{user_id}/role", json={
+        "role": "temporary_webmaster",
+        "expires_at": expiry,
+    })
+    assert assigned.status_code == 200
+    assert assigned.json()["expires_at"] is not None
+    client.post("/api/auth/logout")
+    login(client, "temporary@example.com", "StrongTemporaryPassword!2026")
+    assert client.get("/api/auth/permissions").json()["role"] == "temporary_webmaster"
+
+
+def test_approval_requests_are_audited_and_cannot_be_decided_twice(client):
+    login(client)
+    client.post("/api/admin/users", json={
+        "email": "operator-approval@example.com",
+        "password": "StrongApprovalPassword!2026",
+        "role": "operator",
+    })
+    client.post("/api/auth/logout")
+    login(client, "operator-approval@example.com", "StrongApprovalPassword!2026")
+    created = client.post("/api/approvals", json={
+        "title": "Restart usługi nginx",
+        "operation": "service.restart",
+        "target": "nginx.service",
+        "details": "Wymagany restart po aktualizacji konfiguracji.",
+    })
+    assert created.status_code == 200
+    request_id = created.json()["request_id"]
+    own = client.get("/api/approvals")
+    assert own.status_code == 200
+    assert own.json()["requests"][0]["status"] == "pending"
+    client.post("/api/auth/logout")
+    login(client)
+    all_requests = client.get("/api/approvals")
+    assert all_requests.status_code == 200
+    decision = client.post(f"/api/approvals/{request_id}/decision", json={
+        "decision": "approved",
+        "note": "Zatwierdzono po weryfikacji.",
+    })
+    assert decision.status_code == 200
+    repeated = client.post(f"/api/approvals/{request_id}/decision", json={
+        "decision": "rejected",
+        "note": "Próba ponownej decyzji.",
+    })
+    assert repeated.status_code == 409
+    audit = client.get("/api/admin/audit").json()["events"]
+    assert any(event["action"] == "wniosek_o_zatwierdzenie" for event in audit)
+    assert any(event["action"] == "rozpatrzenie_wniosku" for event in audit)
