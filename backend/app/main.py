@@ -37,6 +37,7 @@ def init_db():
         db.execute('CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at INTEGER NOT NULL)')
         db.execute("CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL)")
         db.execute('CREATE TABLE IF NOT EXISTS login_attempts(email TEXT PRIMARY KEY,failures INTEGER NOT NULL DEFAULT 0,locked_until INTEGER NOT NULL DEFAULT 0)')
+        db.execute('CREATE TABLE IF NOT EXISTS login_ip_attempts(ip TEXT PRIMARY KEY,failures INTEGER NOT NULL DEFAULT 0,window_started INTEGER NOT NULL DEFAULT 0,locked_until INTEGER NOT NULL DEFAULT 0)')
         db.execute('CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)')
         db.execute('CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at)')
         db.execute('DELETE FROM sessions WHERE expires_at < ?',(int(time.time()),))
@@ -72,17 +73,30 @@ def root(): return {'message':'EnCiK VPS Manager API','docs':'/docs'}
 @app.get('/api/health')
 def health(): return {'status':'online','service':'EnCiK VPS Manager API','timestamp':datetime.now(timezone.utc).isoformat()}
 @app.post('/api/auth/login')
-def login(data:LoginInput,response:Response):
+def login(data:LoginInput,response:Response,request:Request):
     email=data.email.strip().lower(); now=int(time.time())
+    # Adres pobieramy z połączenia TCP. Nie ufamy nagłówkom X-Forwarded-For,
+    # dopóki aplikacja nie działa za jawnie skonfigurowanym zaufanym proxy.
+    client_ip=request.client.host if request.client else 'unknown'
     with db_connect() as db:
+        ip_attempt=db.execute('SELECT failures,window_started,locked_until FROM login_ip_attempts WHERE ip=?',(client_ip,)).fetchone()
+        if ip_attempt and ip_attempt['locked_until']>now:
+            raise HTTPException(429,'Zbyt wiele prób logowania z tego adresu. Spróbuj ponownie za 15 minut.')
+        if ip_attempt and now-ip_attempt['window_started']>=900:
+            db.execute('DELETE FROM login_ip_attempts WHERE ip=?',(client_ip,))
         attempt=db.execute('SELECT failures,locked_until FROM login_attempts WHERE email=?',(email,)).fetchone()
         if attempt and attempt['locked_until']>now: raise HTTPException(429,'Za dużo prób logowania. Spróbuj ponownie za 15 minut.')
         user=db.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
         if not user or not user['active'] or not verify_password(data.password,user['password_hash']):
             failures=(attempt['failures'] if attempt else 0)+1; locked=now+900 if failures>=5 else 0
             db.execute('INSERT INTO login_attempts(email,failures,locked_until) VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET failures=excluded.failures,locked_until=excluded.locked_until',(email,failures,locked))
+            ip_failures=(ip_attempt['failures'] if ip_attempt and now-ip_attempt['window_started']<900 else 0)+1
+            window_started=ip_attempt['window_started'] if ip_attempt and now-ip_attempt['window_started']<900 else now
+            ip_locked=now+900 if ip_failures>=20 else 0
+            db.execute('INSERT INTO login_ip_attempts(ip,failures,window_started,locked_until) VALUES(?,?,?,?) ON CONFLICT(ip) DO UPDATE SET failures=excluded.failures,window_started=excluded.window_started,locked_until=excluded.locked_until',(client_ip,ip_failures,window_started,ip_locked))
             db.commit()  # Zachowaj licznik błędnych prób przed zwróceniem błędu.\n            raise HTTPException(401,'Nieprawidłowy e-mail lub hasło')
         db.execute('DELETE FROM login_attempts WHERE email=?',(email,))
+        db.execute('DELETE FROM login_ip_attempts WHERE ip=?',(client_ip,))
         token=secrets.token_urlsafe(48); db.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',(token_hash(token),user['id'],now+TTL))
         audit(db,user['id'],'logowanie','Poprawne logowanie')
     response.set_cookie(COOKIE,token,httponly=True,secure=SECURE,samesite='strict',max_age=TTL,path='/')
