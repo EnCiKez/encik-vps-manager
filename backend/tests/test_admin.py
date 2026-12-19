@@ -99,3 +99,19 @@ def test_observer_permissions_are_enforced_by_api(client):
         "role": "operator",
     })
     assert denied.status_code == 403
+
+
+def test_login_is_rate_limited_per_ip_across_different_emails(client):
+    # Każda próba używa innego adresu e-mail, więc limit per konto nie zadziała.
+    for index in range(20):
+        response = client.post("/api/auth/login", json={
+            "email": f"unknown-{index}@example.com",
+            "password": "WrongPassword!2026",
+        })
+        assert response.status_code == 401
+    blocked = client.post("/api/auth/login", json={
+        "email": "another-account@example.com",
+        "password": "WrongPassword!2026",
+    })
+    assert blocked.status_code == 429
+    assert "adresu" in blocked.json()["detail"]
