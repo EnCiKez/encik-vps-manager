@@ -1,0 +1,62 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", tmp_path / "test.db")
+    monkeypatch.setenv("ENCiK_OWNER_EMAIL", "owner@example.com")
+    monkeypatch.setenv("ENCiK_OWNER_PASSWORD", "StrongOwnerPassword!2026")
+    main.init_db()
+    with TestClient(main.app) as test_client:
+        yield test_client
+
+
+def login(client, email="owner@example.com", password="StrongOwnerPassword!2026"):
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200
+    return response
+
+
+def test_owner_can_create_user_and_view_audit(client):
+    login(client)
+    created = client.post("/api/admin/users", json={
+        "email": "operator@example.com",
+        "password": "StrongOperatorPassword!2026",
+        "role": "operator",
+    })
+    assert created.status_code == 200
+    users = client.get("/api/admin/users")
+    assert users.status_code == 200
+    assert any(u["email"] == "operator@example.com" for u in users.json()["users"])
+    audit = client.get("/api/admin/audit")
+    assert audit.status_code == 200
+    assert any(e["action"] == "utworzenie_konta" for e in audit.json()["events"])
+
+
+def test_owner_account_cannot_be_disabled(client):
+    login(client)
+    users = client.get("/api/admin/users").json()["users"]
+    owner_id = next(u["id"] for u in users if u["role"] == "owner")
+    response = client.post(f"/api/admin/users/{owner_id}/toggle")
+    assert response.status_code == 403
+
+
+def test_operator_cannot_access_admin_endpoints(client):
+    login(client)
+    created = client.post("/api/admin/users", json={
+        "email": "operator@example.com",
+        "password": "StrongOperatorPassword!2026",
+        "role": "operator",
+    })
+    assert created.status_code == 200
+    client.post("/api/auth/logout")
+    login(client, "operator@example.com", "StrongOperatorPassword!2026")
+    assert client.get("/api/admin/users").status_code == 403
+    assert client.get("/api/admin/audit").status_code == 403
+
+
+def test_unauthenticated_user_cannot_read_audit(client):
+    assert client.get("/api/admin/audit").status_code == 401
