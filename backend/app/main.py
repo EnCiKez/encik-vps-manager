@@ -52,7 +52,12 @@ class LoginInput(BaseModel):
 class UserCreate(BaseModel):
     email:EmailStr
     password:str=Field(min_length=14,max_length=200)
-    role:str=Field(pattern='^(administrator|operator|observer)
+    role:str=Field(pattern='^(administrator|operator|observer)$')
+class CustomRoleInput(BaseModel):
+    name:str=Field(min_length=3,max_length=40,pattern='^[a-zA-Z0-9_-]+$')
+    permissions:list[str]=Field(min_length=1,max_length=50)
+class AssignRoleInput(BaseModel):
+    role:str=Field(min_length=3,max_length=40)
 def current_user(request):
     token=request.cookies.get(COOKIE)
     if not token: raise HTTPException(401,'Wymagane logowanie')
