@@ -71,7 +71,7 @@ const permissionOptions = [
 ];
 
 function RoleView({user}){
- const [roles,setRoles]=useState([]),[users,setUsers]=useState([]),[name,setName]=useState(""),[selected,setSelected]=useState(["dashboard.read"]),[userId,setUserId]=useState(""),[assignedRole,setAssignedRole]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
+ const [roles,setRoles]=useState([]),[users,setUsers]=useState([]),[name,setName]=useState(""),[editingRole,setEditingRole]=useState(""),[selected,setSelected]=useState(["dashboard.read"]),[userId,setUserId]=useState(""),[assignedRole,setAssignedRole]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
  const owner=user.role==="owner";
  const load=useCallback(async()=>{
   try{
@@ -87,8 +87,16 @@ function RoleView({user}){
  useEffect(()=>{if(owner)load()},[owner,load]);
  async function create(e){
   e.preventDefault();setBusy(true);setMessage("");
-  try{const r=await fetch("/api/admin/roles",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,permissions:selected})});const d=await r.json();if(!r.ok)throw Error(d.detail||"Błąd tworzenia roli");setName("");setMessage("Rola została utworzona.");await load()}
-  catch(e){setMessage(e.message)}finally{setBusy(false)}
+  try{
+   const url=editingRole?"/api/admin/roles/"+encodeURIComponent(editingRole):"/api/admin/roles";
+   const method=editingRole?"PUT":"POST";
+   const r=await fetch(url,{method,credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,permissions:selected})});
+   const d=await r.json();if(!r.ok)throw Error(d.detail||"Nie udało się zapisać roli");
+   setName("");setEditingRole("");setMessage(editingRole?"Zmiany roli zostały zapisane.":"Rola została utworzona.");await load()
+  }catch(e){setMessage(e.message)}finally{setBusy(false)}
+ }
+ function edit(role){
+  setName(role.name);setEditingRole(role.name);setSelected(role.permissions);window.scrollTo({top:0,behavior:"smooth"});
  }
  async function assign(e){
   e.preventDefault();setBusy(true);setMessage("");
@@ -110,11 +118,11 @@ function RoleView({user}){
     <label className="role-label">NAZWA ROLI</label><input className="role-name-input" required minLength={3} maxLength={40} pattern="[a-zA-Z0-9_-]+" value={name} onChange={e=>setName(e.target.value)} placeholder="np. webmaster"/>
     <div className="role-permission-head"><span>UPRAWNIENIA</span><small>{selected.length} zaznaczonych</small></div>
     <div className="permission-list">{permissionOptions.map(([key,label])=><label className="permission-option" key={key}><input type="checkbox" checked={selected.includes(key)} onChange={e=>setSelected(old=>e.target.checked?[...old,key]:old.filter(x=>x!==key))}/><span>{label}</span><code>{key}</code></label>)}</div>
-    <button className="admin-primary" disabled={busy||!name.trim()||!selected.length}>UTWÓRZ ROLĘ</button>
+    <div className="role-form-actions"><button className="admin-primary" disabled={busy||!name.trim()||!selected.length}>{editingRole?"ZAPISZ ZMIANY":"UTWÓRZ ROLĘ"}</button>{editingRole&&<button type="button" className="admin-action" onClick={()=>{setName("");setEditingRole("");setSelected(["dashboard.read"])}}>ANULUJ</button>}</div>
    </form>
    <div className="role-side">
     <div className="role-panel"><div className="role-panel-head"><div><b>Własne role</b><small>Zapisane zestawy uprawnień.</small></div><span className="panel-count">{roles.length} RÓL</span></div>
-     {roles.length===0?<div className="admin-empty">Brak własnych ról.</div>:<div className="role-list">{roles.map(r=><article className="role-item" key={r.name}><div><b>{r.name}</b><small>{r.permissions.length} uprawnień</small><div className="role-tags">{r.permissions.slice(0,4).map(p=><code key={p}>{p}</code>)}{r.permissions.length>4&&<code>+{r.permissions.length-4}</code>}</div></div><button type="button" className="admin-action" onClick={()=>remove(r.name)}>USUŃ</button></article>)}</div>}
+     {roles.length===0?<div className="admin-empty">Brak własnych ról.</div>:<div className="role-list">{roles.map(r=><article className="role-item" key={r.name}><div><b>{r.name}</b><small>{r.permissions.length} uprawnień</small><div className="role-tags">{r.permissions.slice(0,4).map(p=><code key={p}>{p}</code>)}{r.permissions.length>4&&<code>+{r.permissions.length-4}</code>}</div></div><div className="role-actions"><button type="button" className="admin-action" onClick={()=>edit(r)}>EDYTUJ</button><button type="button" className="admin-action" onClick={()=>remove(r.name)}>USUŃ</button></div></article>)}</div>}
     </div>
     <form className="role-panel role-assign" onSubmit={assign}><div className="role-panel-head"><div><b>Przypisz rolę</b><small>Wybierz konto i zestaw uprawnień.</small></div><span className="panel-count">RBAC / 02</span></div>
      <label className="role-label">UŻYTKOWNIK</label><select value={userId} onChange={e=>setUserId(e.target.value)}><option value="">Wybierz konto</option>{users.map(u=><option key={u.id} value={u.id}>{u.email}</option>)}</select>
