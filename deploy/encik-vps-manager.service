@@ -8,14 +8,22 @@ User=encik
 Group=encik
 WorkingDirectory=/opt/encik-vps-manager/backend
 EnvironmentFile=/etc/encik-vps-manager.env
-ExecStart=/opt/encik-vps-manager/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010 --workers 1
+ExecStart=/opt/encik-vps-manager/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=full
+ProtectSystem=strict
 ProtectHome=true
+ReadOnlyPaths=/var/www
 ReadWritePaths=/opt/encik-vps-manager/data
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
 
 [Install]
 WantedBy=multi-user.target
