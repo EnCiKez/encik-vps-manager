@@ -1,94 +1,24 @@
-import { useEffect, useState } from "react";
-import {
-  Activity, Bot, ChevronRight, CircleHelp, Cpu, Database, Globe2,
-  HardDrive, LayoutDashboard, LockKeyhole, Network, Server, Settings,
-  ShieldCheck, TerminalSquare, LogOut, LoaderCircle
-} from "lucide-react";
-
-const navigation = [
-  { title: "Pulpit", icon: LayoutDashboard },
-  { title: "Asystent AI", icon: Bot },
-  { title: "Terminal", icon: TerminalSquare },
-  { title: "Menedżer plików", icon: HardDrive },
-  { title: "Strony WWW", icon: Globe2 },
-  { title: "Usługi", icon: Server },
-  { title: "Bazy danych", icon: Database },
-  { title: "Sieć i domeny", icon: Network },
-  { title: "Historia działań", icon: Activity },
-  { title: "Ustawienia", icon: Settings },
-];
-
-function App() {
-  const [active, setActive] = useState("Pulpit");
-  const [api, setApi] = useState("Sprawdzanie");
-  const [user, setUser] = useState(null);
-  const [checking, setChecking] = useState(true);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/health").then(r => { if (!r.ok) throw new Error(); return r.json(); })
-      .then(() => setApi("API online")).catch(() => setApi("API niedostępne"));
-    fetch("/api/auth/me", { credentials: "include" })
-      .then(r => r.ok ? r.json() : null).then(data => setUser(data?.user || null))
-      .catch(() => setUser(null)).finally(() => setChecking(false));
-  }, []);
-
-  async function signIn(e) {
-    e.preventDefault(); setBusy(true); setError("");
-    try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST", credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Logowanie nie powiodło się");
-      setUser(data.user); setPassword("");
-    } catch (err) { setError(err.message || "Nie udało się połączyć z API"); }
-    finally { setBusy(false); }
-  }
-
-  async function signOut() {
-    await fetch("/api/auth/logout", { method: "POST", credentials: "include" }).catch(() => {});
-    setUser(null);
-  }
-
-  if (checking) return <div className="auth-screen"><div className="auth-card"><div className="brand-mark">E</div><p>Sprawdzanie sesji...</p></div></div>;
-  if (!user) return <div className="auth-screen"><form className="auth-card" onSubmit={signIn}>
-    <div className="brand-mark">E</div><div className="eyebrow">CENTRUM DOWODZENIA</div>
-    <h1>Witaj <em>ponownie.</em></h1><p>Zaloguj się do EnCiK VPS Manager.</p>
-    <label>Adres e-mail</label><input type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} placeholder="admin@example.com"/>
-    <label>Hasło</label><input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} placeholder="Wpisz hasło"/>
-    {error && <div className="auth-error">{error}</div>}
-    <button className="login-btn" disabled={busy}>{busy ? <LoaderCircle size={17} className="spin"/> : <LockKeyhole size={17}/>} Zaloguj się</button>
-    <small className="auth-foot">Dostęp tylko dla zaproszonych użytkowników.</small>
-  </form></div>;
-
-  return <div className="shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">E</div><div><b>EnCiK</b><small>VPS MANAGER</small></div></div>
-      <div className="workspace"><span className="pulse" /> CENTRUM ZARZĄDZANIA</div>
-      <nav>{navigation.map(({title, icon: Icon}) => <button key={title} className={active === title ? "nav-item selected" : "nav-item"} onClick={() => setActive(title)}><Icon size={17}/><span>{title}</span>{active === title && <ChevronRight size={15}/>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="secure"><ShieldCheck size={18}/><div><b>Bezpieczna sesja</b><small>Połączenie aktywne</small></div></div><div className="profile"><div className="avatar">{user.email.slice(0,1).toUpperCase()}</div><div><b>{user.email}</b><small>{roleName(user.role)}</small></div><button className="logout-btn" title="Wyloguj" onClick={signOut}><LogOut size={16}/></button></div></div>
-    </aside>
-    <main className="main">
-      <header className="topbar"><div className="crumb"><span>EnCiK VPS Manager</span><i>/</i><b>{active}</b></div><div className="top-actions"><span className="status"><span className="pulse"/> {api}</span><button className="icon-btn" title="Pomoc"><CircleHelp size={18}/></button><div className="avatar small">{user.email.slice(0,1).toUpperCase()}</div></div></header>
-      <section className="content">
-        <div className="welcome"><div><div className="eyebrow">CENTRUM DOWODZENIA <span>•</span> 01 / OVERVIEW</div><h1>Witaj w centrum<br/><em>zarządzania.</em></h1><p>Pełna kontrola nad Twoim serwerem. Wszystko w jednym miejscu.</p></div><div className="orb"><div className="orb-core"><Server size={35}/></div><span className="orbit o1"/><span className="orbit o2"/></div></div>
-        <div className="section-heading"><div><span className="eyebrow">MONITORING</span><h2>Status infrastruktury</h2></div><span className="updated"><span className="pulse"/> OSTATNI ODCZYT: TERAZ</span></div>
-        <div className="metrics"><Metric icon={Cpu} label="Procesor" value="--" unit="%" note="Oczekiwanie na agenta"/><Metric icon={Database} label="Pamięć RAM" value="--" unit="GB" note="Oczekiwanie na agenta"/><Metric icon={HardDrive} label="Dysk" value="--" unit="GB" note="Oczekiwanie na agenta"/><Metric icon={Activity} label="Obciążenie" value="--" unit="" note="Oczekiwanie na agenta"/></div>
-        <div className="section-heading lower"><div><span className="eyebrow">SZYBKI DOSTĘP</span><h2>Narzędzia operacyjne</h2></div></div>
-        <div className="tools-grid"><Tool icon={Bot} title="Asystent AI" desc="Pomoc w zarządzaniu serwerem" onClick={() => setActive("Asystent AI")}/><Tool icon={Globe2} title="Strony WWW" desc="Witryny i wdrożenia" onClick={() => setActive("Strony WWW")}/><Tool icon={TerminalSquare} title="Terminal" desc="Konsola serwera" onClick={() => setActive("Terminal")}/><Tool icon={ShieldCheck} title="Bezpieczeństwo" desc="Konta i uprawnienia" onClick={() => setActive("Ustawienia")}/></div>
-        <div className="notice"><div className="notice-icon"><LockKeyhole size={19}/></div><div><b>Tryb bezpiecznego uruchomienia</b><p>Logowanie jest aktywne. Połączenie z VPS, terminal i operacje administracyjne wymagają jeszcze wdrożenia agenta oraz dodatkowych kontroli dostępu.</p></div><span className="tag">ETAP 02</span></div>
-        <footer>ENCIK VPS MANAGER <span>•</span> PANEL ADMINISTRACYJNY <span className="foot-right">WERSJA 0.2.0</span></footer>
-      </section>
-    </main>
-  </div>;
+import {useCallback,useEffect,useState} from "react";
+import {Activity,Bot,ChevronRight,CircleHelp,Cpu,Database,Globe2,HardDrive,LayoutDashboard,LockKeyhole,Network,Server,Settings,ShieldCheck,TerminalSquare,LogOut,LoaderCircle,ArrowUpRight,Zap,RefreshCw,Users,Clock3,Gauge,Radio,Sparkles,Menu,X,ShieldAlert} from "lucide-react";
+const groups=[{name:"PRZEGLĄD",items:[["Pulpit",LayoutDashboard],["Monitoring",Activity]]},{name:"ZARZĄDZANIE",items:[["Asystent AI",Bot],["Terminal",TerminalSquare],["Menedżer plików",HardDrive],["Strony WWW",Globe2],["Usługi",Server],["Bazy danych",Database],["Sieć i domeny",Network]]},{name:"SYSTEM",items:[["Użytkownicy",Users],["Historia działań",Clock3],["Ustawienia",Settings]]}];
+const roleName=r=>({owner:"Właściciel",administrator:"Administrator",operator:"Operator",observer:"Obserwator"})[r]||"Użytkownik";
+const uptime=s=>{if(!s)return "—";return Math.floor(s/86400)+"d "+Math.floor(s%86400/3600)+"h "+Math.floor(s%3600/60)+"m"};
+export default function App(){
+const[active,setActive]=useState("Pulpit"),[api,setApi]=useState("SPRAWDZANIE"),[user,setUser]=useState(null),[checking,setChecking]=useState(true),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[metrics,setMetrics]=useState(null),[now,setNow]=useState(new Date()),[mobile,setMobile]=useState(false);
+const load=useCallback(async()=>{try{const r=await fetch("/api/system/metrics",{credentials:"include"});if(!r.ok)throw Error();setMetrics(await r.json());setApi("SYSTEM ONLINE")}catch{setApi("API NIEDOSTĘPNE")}},[]);
+useEffect(()=>{fetch("/api/auth/me",{credentials:"include"}).then(r=>r.ok?r.json():null).then(d=>setUser(d?.user||null)).catch(()=>setUser(null)).finally(()=>setChecking(false))},[]);
+useEffect(()=>{if(!user)return;load();const id=setInterval(()=>{load();setNow(new Date())},10000);return()=>clearInterval(id)},[user,load]);
+async function login(e){e.preventDefault();setBusy(true);setError("");try{const r=await fetch("/api/auth/login",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({email,password})});const d=await r.json();if(!r.ok)throw Error(d.detail||"Logowanie nie powiodło się");setUser(d.user);setPassword("")}catch(e){setError(e.message)}finally{setBusy(false)}}
+async function logout(){await fetch("/api/auth/logout",{method:"POST",credentials:"include"}).catch(()=>{});setUser(null);setMetrics(null)}
+if(checking)return <div className="boot"><div className="boot-logo">E</div><div className="boot-line"/><span>URUCHAMIANIE ŚRODOWISKA</span></div>;
+if(!user)return <div className="auth-screen"><div className="auth-visual"><div className="auth-grid"/><div className="auth-glow"/><div className="auth-word">CONTROL<span>.</span></div><div className="auth-caption">INFRASTRUCTURE / INTELLIGENCE / CONTROL</div><div className="auth-orbit"><div/></div></div><form className="auth-card" onSubmit={login}><div className="auth-brand"><div className="brand-mark">E</div><span>ENCIK <b>VPS MANAGER</b></span></div><div className="eyebrow">STREFA ADMINISTRATORA</div><h1>Przejmij<br/><em>kontrolę.</em></h1><p>Zaloguj się do swojego centrum zarządzania.</p><label>Adres e-mail</label><input type="email" autoComplete="username" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@example.com"/><label>Hasło</label><input type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••••••"/>{error&&<div className="auth-error">{error}</div>}<button className="login-btn" disabled={busy}>{busy?<LoaderCircle className="spin" size={17}/>:<LockKeyhole size={17}/>} WEJDŹ DO SYSTEMU <ArrowUpRight size={16}/></button><div className="auth-foot"><ShieldCheck size={14}/> Szyfrowana sesja administratora</div></form></div>;
+return <div className="app-shell"><aside className={"sidebar "+(mobile?"mobile-open":"")}><div className="brand"><div className="brand-mark">E</div><div><b>EnCiK<span>.</span></b><small>VPS CONTROL CENTER</small></div><button className="mobile-close" onClick={()=>setMobile(false)}><X size={18}/></button></div><div className="server-select"><div className="server-icon"><Server size={17}/></div><div><small>AKTYWNY SERWER</small><b>{metrics?.hostname||"Twój VPS"}</b></div><span className="live-dot"/></div><nav>{groups.map(g=><div className="nav-group" key={g.name}><div className="nav-label">{g.name}</div>{g.items.map(([label,Icon])=><button key={label} onClick={()=>{setActive(label);setMobile(false)}} className={"nav-item "+(active===label?"active":"")}><Icon size={17}/><span>{label}</span>{active===label&&<span className="nav-active-mark"/>}</button>)}</div>)}</nav><div className="sidebar-bottom"><div className="ai-status"><div className="ai-spark"><Sparkles size={16}/></div><div><b>ENCIK INTELLIGENCE</b><small>Moduł AI oczekuje na konfigurację</small></div><span className="tiny-live"/></div><div className="profile"><div className="avatar">{user.email.slice(0,1).toUpperCase()}</div><div className="profile-copy"><b>{user.email}</b><small>{roleName(user.role)}</small></div><button title="Wyloguj" onClick={logout}><LogOut size={16}/></button></div></div></aside>{mobile&&<button className="scrim" onClick={()=>setMobile(false)} aria-label="Zamknij menu"/>}
+<main className="main-panel"><header className="topbar"><div className="top-left"><button className="menu-toggle" onClick={()=>setMobile(true)}><Menu size={19}/></button><span className="breadcrumb">ENCIK <i>/</i> {active.toUpperCase()}</span></div><div className="top-right"><div className="system-state"><span className="live-dot"/>{api}</div><span className="top-divider"/><span className="clock">{now.toLocaleTimeString("pl-PL",{hour:"2-digit",minute:"2-digit"})}</span><button className="help-button" title="Pomoc"><CircleHelp size={17}/></button><div className="avatar top-avatar">{user.email.slice(0,1).toUpperCase()}</div></div></header>
+<div className="page-content"><section className="hero"><div className="hero-copy"><div className="eyebrow"><span className="eyebrow-line"/> SYSTEM OVERVIEW <span className="eyebrow-index">01 — 04</span></div><h1>Twoje centrum.<br/><em>Twoje zasady.</em></h1><p>Infrastruktura pod pełną kontrolą. Monitoruj, zarządzaj i działaj bez ograniczeń.</p><div className="hero-meta"><span><span className="live-dot"/> {api}</span><span>•</span><span>{metrics?.platform||"LINUX"} / NODE</span></div></div><div className="hero-art"><div className="hero-ring ring-a"/><div className="hero-ring ring-b"/><div className="hero-ring ring-c"/><div className="hero-core"><div className="core-logo">E<span>.</span></div><small>ENCIK CORE</small></div><div className="float-chip chip-a"><Radio size={13}/> LIVE SYSTEM</div><div className="float-chip chip-b"><ShieldCheck size={13}/> SECURE NODE</div><div className="art-cross cross-a">+</div><div className="art-cross cross-b">+</div></div><div className="hero-index">EC<span> / </span>001</div></section>
+<section className="section-head"><div><div className="eyebrow">WYDOLNOŚĆ / REAL-TIME</div><h2>Stan infrastruktury</h2></div><button className="refresh-btn" onClick={load}><RefreshCw size={14}/> ODŚWIEŻ DANE</button></section>
+<div className="metric-grid"><Metric icon={Cpu} label="CPU LOAD" value={metrics?metrics.cpu_percent.toFixed(1):"—"} unit="%" percent={metrics?.cpu_percent||0} detail="UŻYCIE PROCESORA" tone="cyan"/><Metric icon={Database} label="PAMIĘĆ RAM" value={metrics?metrics.memory_used_gb.toFixed(1):"—"} unit="GB" percent={metrics?.memory_percent||0} detail={metrics?metrics.memory_percent.toFixed(1)+"% Z "+metrics.memory_total_gb.toFixed(1)+" GB":"OCZEKIWANIE NA DANE"} tone="violet"/><Metric icon={HardDrive} label="PRZESTRZEŃ DYSKOWA" value={metrics?metrics.disk_used_gb.toFixed(1):"—"} unit="GB" percent={metrics?.disk_percent||0} detail={metrics?metrics.disk_percent.toFixed(1)+"% Z "+metrics.disk_total_gb.toFixed(1)+" GB":"OCZEKIWANIE NA DANE"} tone="blue"/><Metric icon={Gauge} label="CZAS PRACY" value={metrics?uptime(metrics.uptime_seconds):"—"} unit="" percent={null} detail="NIEPRZERWANA PRACA SERWERA" tone="green"/></div>
+<div className="lower-grid"><section className="quick-panel"><div className="section-head compact"><div><div className="eyebrow">SZYBKIE OPERACJE</div><h2>Centrum narzędzi</h2></div><span className="panel-count">04 MODUŁY</span></div><div className="quick-grid"><Quick icon={Bot} title="Asystent AI" desc="Inteligentne wsparcie" onClick={()=>setActive("Asystent AI")} code="AI"/><Quick icon={Globe2} title="Witryny WWW" desc="Domeny i wdrożenia" onClick={()=>setActive("Strony WWW")} code="WEB"/><Quick icon={TerminalSquare} title="Terminal" desc="Konsola systemowa" onClick={()=>setActive("Terminal")} code="CLI"/><Quick icon={ShieldCheck} title="Bezpieczeństwo" desc="Dostęp i uprawnienia" onClick={()=>setActive("Użytkownicy")} code="SEC"/></div></section><section className="side-panel"><div className="eyebrow">INFORMACJE SYSTEMOWE</div><h2>Węzeł serwera</h2><div className="node-visual"><div className="node-bars">{Array.from({length:12},(_,i)=><i key={i}/>)}</div><div className="node-center"><Server size={23}/></div></div><div className="node-row"><span>HOSTNAME</span><b>{metrics?.hostname||"—"}</b></div><div className="node-row"><span>TRANSFER WYCHODZĄCY</span><b>{metrics?metrics.network_sent_mb+" MB":"—"}</b></div><div className="node-row"><span>TRANSFER PRZYCHODZĄCY</span><b>{metrics?metrics.network_recv_mb+" MB":"—"}</b></div></section></div>
+<section className="security-banner"><div className="security-symbol"><ShieldAlert size={20}/></div><div><b>STREFA KONTROLOWANA</b><p>Monitoring działa na podstawie danych systemowych. Terminal i operacje zmieniające konfigurację pozostają zablokowane do czasu wdrożenia bezpiecznego agenta.</p></div><span className="stage-pill">ETAP 03</span></section><footer><span>ENCIK VPS MANAGER <b>•</b> CONTROL YOUR INFRASTRUCTURE</span><span>BUILD 0.3.0 <b>•</b> {now.getFullYear()}</span></footer></div></main></div>
 }
-function roleName(role) { return ({owner:"Właściciel",administrator:"Administrator",operator:"Operator",observer:"Obserwator"})[role] || "Użytkownik"; }
-function Metric({icon: Icon,label,value,unit,note}) { return <article className="metric"><div className="metric-top"><span>{label}</span><Icon size={18}/></div><div className="metric-value">{value}<small>{unit}</small></div><div className="metric-note"><span className="dot"/> {note}</div><div className="meter"><i/></div></article>; }
-function Tool({icon: Icon,title,desc,onClick}) { return <button className="tool" onClick={onClick}><div className="tool-icon"><Icon size={20}/></div><div><b>{title}</b><small>{desc}</small></div><ChevronRight size={17}/></button>; }
-export default App;
+function Metric({icon:Icon,label,value,unit,percent,detail,tone}){return <article className={"metric-card "+tone}><div className="metric-card-top"><div className="metric-icon"><Icon size={17}/></div><span>{label}</span><ArrowUpRight size={15}/></div><div className="metric-number">{value}<small>{unit}</small></div><div className="metric-bottom"><span>{detail}</span>{percent!==null&&<div className="metric-track"><i style={{width:Math.min(100,Math.max(0,percent))+"%"}}/></div>}</div><div className="metric-glow"/></article>}
+function Quick({icon:Icon,title,desc,onClick,code}){return <button className="quick-card" onClick={onClick}><div className="quick-top"><div className="quick-icon"><Icon size={19}/></div><span>{code}</span></div><b>{title}</b><small>{desc}</small><ArrowUpRight className="quick-arrow" size={16}/></button>}
