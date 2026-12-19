@@ -362,6 +362,33 @@ def auth_permissions(request: Request):
 
 
 
+
+@app.get("/api/system/database")
+def database_info(request: Request):
+    require_permission(request, "databases.read")
+    tables = []
+    with db_connect() as db:
+        names = db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+        for row in names:
+            table_name = row["name"]
+            safe_name = table_name.replace('"', '""')
+            count = db.execute(f'SELECT COUNT(*) AS n FROM "{safe_name}"').fetchone()["n"]
+            tables.append({"name": table_name, "rows": count})
+    try:
+        size = DB_PATH.stat().st_size
+    except OSError:
+        size = 0
+    return {
+        "engine": "SQLite",
+        "database": "EnCiK VPS Manager",
+        "size_bytes": size,
+        "tables": tables,
+        "table_count": len(tables),
+    }
+
+
 @app.get("/api/system/backups")
 def list_backups(request: Request):
     require_permission(request, "backups.read")
