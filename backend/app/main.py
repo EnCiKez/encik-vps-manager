@@ -359,11 +359,8 @@ def logout(request: Request, response: Response):
 
 
 @app.post("/api/auth/change-password")
-def change_password(data: PasswordChangeInput, request: Request):
+def change_password(data: PasswordChangeInput, request: Request, response: Response):
     user = current_user(request)
-    token = request.cookies.get(COOKIE)
-    if not token:
-        raise HTTPException(401, "Wymagane logowanie")
     with db_connect() as db:
         row = db.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
         if not row or not verify_password(data.current_password, row["password_hash"]):
@@ -374,16 +371,17 @@ def change_password(data: PasswordChangeInput, request: Request):
             "UPDATE users SET password_hash=? WHERE id=?",
             (hash_password(data.new_password), user["id"]),
         )
-        current_token_hash = token_hash(token)
+        # Zmień również token bieżącej sesji i unieważnij wszystkie stare tokeny.
+        db.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
+        new_token = secrets.token_urlsafe(48)
         db.execute(
-            "DELETE FROM sessions WHERE user_id=? AND token_hash<>?",
-            (user["id"], current_token_hash),
+            "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
+            (token_hash(new_token), user["id"], int(time.time()) + TTL),
         )
-        db.execute(
-            "UPDATE sessions SET expires_at=? WHERE token_hash=?",
-            (int(time.time()) + TTL, current_token_hash),
-        )
-        audit(db, user["id"], "zmiana_hasla", "Hasło zostało zmienione")
+        audit(db, user["id"], "zmiana_hasla", "Hasło zmienione, stare sesje unieważnione")
+    response.set_cookie(
+        COOKIE, new_token, httponly=True, secure=SECURE, samesite="strict", max_age=TTL, path="/"
+    )
     return {"status": "zaktualizowano", "sessions_revoked": True}
 
 
