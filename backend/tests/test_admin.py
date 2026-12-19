@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main
+from backend.app import main
 
 
 @pytest.fixture
