@@ -115,3 +115,56 @@ def test_login_is_rate_limited_per_ip_across_different_emails(client):
     })
     assert blocked.status_code == 429
     assert "adresu" in blocked.json()["detail"]
+
+
+def test_owner_can_create_custom_role_and_assign_it(client):
+    login(client)
+    created_role = client.post('/api/admin/roles', json={
+        'name': 'webmaster',
+        'permissions': ['dashboard.read', 'sites.read', 'sites.manage'],
+    })
+    assert created_role.status_code == 200
+    created_user = client.post('/api/admin/users', json={
+        'email': 'webmaster@example.com',
+        'password': 'StrongWebmasterPassword!2026',
+        'role': 'observer',
+    })
+    assert created_user.status_code == 200
+    users = client.get('/api/admin/users').json()['users']
+    user_id = next(u['id'] for u in users if u['email'] == 'webmaster@example.com')
+    assigned = client.put(f'/api/admin/users/{user_id}/role', json={'role': 'webmaster'})
+    assert assigned.status_code == 200
+    client.post('/api/auth/logout')
+    login(client, 'webmaster@example.com', 'StrongWebmasterPassword!2026')
+    permissions = client.get('/api/auth/permissions').json()
+    assert permissions['role'] == 'webmaster'
+    assert permissions['permissions'] == ['dashboard.read', 'sites.manage', 'sites.read']
+    assert client.get('/api/system/metrics').status_code == 403
+    assert client.get('/api/admin/users').status_code == 403
+
+
+def test_custom_role_rejects_unknown_permissions_and_protects_assigned_role(client):
+    login(client)
+    invalid = client.post('/api/admin/roles', json={
+        'name': 'bad-role',
+        'permissions': ['root.execute'],
+    })
+    assert invalid.status_code == 422
+    reserved = client.post('/api/admin/roles', json={
+        'name': 'operator',
+        'permissions': ['dashboard.read'],
+    })
+    assert reserved.status_code == 400
+    client.post('/api/admin/roles', json={
+        'name': 'designer',
+        'permissions': ['dashboard.read'],
+    })
+    client.post('/api/admin/users', json={
+        'email': 'designer@example.com',
+        'password': 'StrongDesignerPassword!2026',
+        'role': 'observer',
+    })
+    users = client.get('/api/admin/users').json()['users']
+    user_id = next(u['id'] for u in users if u['email'] == 'designer@example.com')
+    client.put(f'/api/admin/users/{user_id}/role', json={'role': 'designer'})
+    assert client.delete('/api/admin/roles/designer').status_code == 409
