@@ -20,9 +20,9 @@ Nie wystawiaj panelu publicznie przed zakończeniem testów bezpieczeństwa, kon
 3. Sklonuj repozytorium do `/opt/encik-vps-manager`.
 4. Utwórz `/etc/encik-vps-manager.env` na podstawie `.env.example`. Ustaw silne, unikalne hasło właściciela, `ENCiK_COOKIE_SECURE=true`, `ENCiK_ENABLE_API_DOCS=false`, `ENCiK_ALLOWED_ORIGIN=https://control.encik.pl` oraz ścieżkę bazy danych i katalogu plików (domyślnie `/var/www`). Ogranicz dostęp: `chmod 600 /etc/encik-vps-manager.env`.
 5. Zainstaluj zależności systemowe: Python venv, Node.js LTS, Nginx oraz Certbot z wtyczką Nginx.
-6. Zainstaluj usługę z `encik-vps-manager.service` do `/etc/systemd/system/`, a konfigurację Nginx z `control.encik.pl.nginx.conf` do `/etc/nginx/sites-available/`. Włącz konfigurację i sprawdź `nginx -t`.
+6. Zainstaluj `encik-vps-manager.service`, `encik-vps-backup.service` i `encik-vps-backup.timer` do `/etc/systemd/system/`. Skopiuj konfigurację Nginx z `control.encik.pl.nginx.conf` do `/etc/nginx/sites-available/`. Włącz konfigurację i sprawdź `nginx -t`.
 7. Wydaj certyfikat TLS: `sudo certbot --nginx -d control.encik.pl`. Sprawdź, czy Certbot skonfigurował przekierowanie HTTP na HTTPS.
-8. Dopiero po sprawdzeniu HTTPS włącz usługę i uruchom `sudo bash deploy/deploy.sh`.
+8. Dopiero po sprawdzeniu HTTPS włącz usługę i uruchom `sudo bash deploy/deploy.sh`.\n9. Włącz codzienny harmonogram kopii: `sudo systemctl daemon-reload && sudo systemctl enable --now encik-vps-backup.timer`. Kopia jest tworzona codziennie około 03:00, a skrypt zachowuje 30 najnowszych kopii automatycznych.\n10. Sprawdź harmonogram poleceniem `systemctl list-timers encik-vps-backup.timer`. Testową kopię uruchom przez `sudo systemctl start encik-vps-backup.service`.
 
 Przy `ENCiK_COOKIE_SECURE=true` panel musi być otwierany przez HTTPS.
 
