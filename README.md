@@ -1,11 +1,12 @@
 # EnCiK VPS Manager
 
-Polski panel administracyjny do zarządzania VPS-em, stronami WWW i usługami. Projekt rozwijany etapami, z naciskiem na bezpieczeństwo.
+Autorski panel administracyjny VPS. Interfejs po polsku, ciemny styl z neonowymi akcentami, monitoring na żywo i bezpieczna baza pod dalszą automatyzację.
 
-## Technologie
-- Frontend: React + Vite
-- Backend: Python + FastAPI
-- Baza danych i logowanie: do wdrożenia w kolejnych etapach
+## Stos technologiczny
+- React + Vite
+- Python + FastAPI
+- SQLite w trybie WAL
+- psutil do odczytu parametrów systemowych
 
 ## Uruchomienie lokalne
 
@@ -25,8 +26,20 @@ npm install
 npm run dev
 ```
 
-## Stan projektu
-Pierwszy etap zawiera polski interfejs demonstracyjny i podstawowe API statusu. Terminal, agent VPS, logowanie i operacje administracyjne zostaną dodane po zaprojektowaniu kontroli dostępu i audytu.
+Frontend korzysta z proxy Vite do API pod adresem 127.0.0.1:8000.
 
-## Bezpieczeństwo
-Nie wystawiaj panelu publicznie bez HTTPS, uwierzytelniania, autoryzacji po stronie backendu i ograniczenia dostępu do operacji administracyjnych. Nie przechowuj haseł ani kluczy w repozytorium.
+## Pierwsze konto właściciela
+Ustaw na serwerze zmienne środowiskowe `ENCiK_OWNER_EMAIL` i `ENCiK_OWNER_PASSWORD` przed pierwszym uruchomieniem backendu. Hasło musi być długie i unikalne. Konto właściciela jest tworzone tylko wtedy, gdy podany e-mail nie istnieje w bazie.
+
+## Konfiguracja produkcyjna
+Skopiuj `.env.example` do prywatnego pliku środowiskowego poza repozytorium. Ustaw `ENCiK_COOKIE_SECURE=true` i `ENCiK_ALLOWED_ORIGIN` na docelowy adres HTTPS. Nie commituj pliku `.env`.
+
+## Aktualny zakres
+- Logowanie i sesje HTTP-only
+- Ograniczanie prób logowania
+- Odczyt CPU, RAM, dysku, czasu pracy i transferu sieciowego
+- Konta użytkowników i podstawowe blokowanie kont z poziomu API
+- Dziennik audytowy dla logowania i zmian kont
+- Automatyczna kontrola składni backendu i budowania frontendu w GitHub Actions
+
+Terminal, agent wykonujący polecenia, kopie zapasowe, wdrożenia i pełny interfejs zarządzania kontami wymagają kolejnych etapów. Nie wystawiaj panelu publicznie przed konfiguracją HTTPS, sekretów, kopii bazy i testów bezpieczeństwa.
