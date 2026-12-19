@@ -180,9 +180,13 @@ def init_db():
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
                 access_level TEXT NOT NULL CHECK(access_level IN ('read','manage')),
+                expires_at TEXT,
                 PRIMARY KEY(user_id,site_id)
             )"""
         )
+        site_access_columns = {row["name"] for row in db.execute("PRAGMA table_info(user_site_access)")}
+        if "expires_at" not in site_access_columns:
+            db.execute("ALTER TABLE user_site_access ADD COLUMN expires_at TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at)")
         db.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
@@ -237,6 +241,7 @@ class SiteCreate(BaseModel):
 class SiteAccessInput(BaseModel):
     site_ids: list[int] = Field(max_length=200)
     access_level: str = Field(default="read", pattern="^(read|manage)$")
+    expires_at: str | None = Field(default=None, max_length=40)
 
 
 def current_user(request: Request):
@@ -739,8 +744,10 @@ def list_sites(request: Request):
             rows = db.execute(
                 """SELECT sites.id,sites.name,sites.domain,sites.root_path,sites.status,sites.created_at
                    FROM sites JOIN user_site_access ON user_site_access.site_id=sites.id
-                   WHERE user_site_access.user_id=? ORDER BY sites.name""",
-                (user["id"],),
+                   WHERE user_site_access.user_id=?
+                     AND (user_site_access.expires_at IS NULL OR user_site_access.expires_at > ?)
+                   ORDER BY sites.name""",
+                (user["id"], datetime.now(timezone.utc).isoformat()),
             ).fetchall()
     return {"sites": [dict(row) for row in rows]}
 
@@ -769,8 +776,10 @@ def get_site(site_id: int, request: Request):
     with db_connect() as db:
         if user["role"] != "owner":
             access = db.execute(
-                "SELECT access_level FROM user_site_access WHERE user_id=? AND site_id=?",
-                (user["id"], site_id),
+                """SELECT access_level FROM user_site_access
+                   WHERE user_id=? AND site_id=?
+                     AND (expires_at IS NULL OR expires_at > ?)""",
+                (user["id"], site_id, datetime.now(timezone.utc).isoformat()),
             ).fetchone()
             if not access:
                 raise HTTPException(404, "Nie znaleziono strony")
@@ -790,7 +799,8 @@ def get_user_sites(user_id: int, request: Request):
         if not db.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone():
             raise HTTPException(404, "Nie znaleziono użytkownika")
         rows = db.execute(
-            """SELECT sites.id,sites.name,sites.domain,user_site_access.access_level
+            """SELECT sites.id,sites.name,sites.domain,user_site_access.access_level,
+                      user_site_access.expires_at
                FROM user_site_access JOIN sites ON sites.id=user_site_access.site_id
                WHERE user_site_access.user_id=? ORDER BY sites.name""",
             (user_id,),
@@ -803,6 +813,17 @@ def set_user_sites(user_id: int, data: SiteAccessInput, request: Request):
     actor = owner_only(request)
     if len(set(data.site_ids)) != len(data.site_ids):
         raise HTTPException(422, "Lista stron zawiera powtórzone identyfikatory")
+    expires_at = None
+    if data.expires_at:
+        try:
+            parsed_expiry = datetime.fromisoformat(data.expires_at.replace("Z", "+00:00"))
+        except ValueError:
+            raise HTTPException(422, "Termin ważności musi być poprawną datą ISO 8601")
+        if parsed_expiry.tzinfo is None:
+            raise HTTPException(422, "Termin ważności musi zawierać strefę czasową")
+        if parsed_expiry <= datetime.now(timezone.utc):
+            raise HTTPException(422, "Termin ważności musi przypadać w przyszłości")
+        expires_at = parsed_expiry.astimezone(timezone.utc).isoformat()
     with db_connect() as db:
         target = db.execute("SELECT id,email,role FROM users WHERE id=?", (user_id,)).fetchone()
         if not target:
@@ -819,12 +840,12 @@ def set_user_sites(user_id: int, data: SiteAccessInput, request: Request):
                 raise HTTPException(404, "Co najmniej jedna wskazana strona nie istnieje")
         db.execute("DELETE FROM user_site_access WHERE user_id=?", (user_id,))
         db.executemany(
-            "INSERT INTO user_site_access(user_id,site_id,access_level) VALUES(?,?,?)",
-            [(user_id, site_id, data.access_level) for site_id in data.site_ids],
+            "INSERT INTO user_site_access(user_id,site_id,access_level,expires_at) VALUES(?,?,?,?)",
+            [(user_id, site_id, data.access_level, expires_at) for site_id in data.site_ids],
         )
         audit(
             db, actor["id"], "zmiana_dostepu_do_stron",
             target["email"] + " / " + str(len(data.site_ids)) + " stron / " + data.access_level,
         )
-    return {"status": "zaktualizowano", "site_count": len(data.site_ids), "access_level": data.access_level}
+    return {"status": "zaktualizowano", "site_count": len(data.site_ids), "access_level": data.access_level, "expires_at": expires_at}
 
