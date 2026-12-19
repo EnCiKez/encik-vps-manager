@@ -60,3 +60,21 @@ def test_operator_cannot_access_admin_endpoints(client):
 
 def test_unauthenticated_user_cannot_read_audit(client):
     assert client.get("/api/admin/audit").status_code == 401
+
+
+def test_role_permissions_endpoint(client):
+    login(client)
+    owner_permissions = client.get("/api/auth/permissions")
+    assert owner_permissions.status_code == 200
+    assert "*" in owner_permissions.json()["permissions"]
+    client.post("/api/admin/users", json={
+        "email": "observer@example.com",
+        "password": "StrongObserverPassword!2026",
+        "role": "observer",
+    })
+    client.post("/api/auth/logout")
+    login(client, "observer@example.com", "StrongObserverPassword!2026")
+    permissions = client.get("/api/auth/permissions").json()["permissions"]
+    assert "monitoring.read" in permissions
+    assert "services.manage" not in permissions
+    assert "*" not in permissions
