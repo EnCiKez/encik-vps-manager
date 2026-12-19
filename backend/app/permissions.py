@@ -22,7 +22,7 @@ ROLE_PERMISSIONS = {
     ],
     "operator": [
         "dashboard.read", "monitoring.read", "sites.read", "services.read",
-        "databases.read", "domains.read", "files.read", "approvals.request",
+        "databases.read", "domains.read", "files.read", "approvals.read", "approvals.request",
     ],
     "observer": [
         "dashboard.read", "monitoring.read", "sites.read", "services.read",
