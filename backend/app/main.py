@@ -136,7 +136,7 @@ def admin_summary(request:Request):
 @app.get('/api/admin/users')
 def list_users(request:Request):
     admin_user(request)
-    with db_connect() as db: rows=db.execute('SELECT id,email,role,active,created_at FROM users ORDER BY id').fetchall()
+    with db_connect() as db: rows=db.execute('SELECT users.id,users.email,COALESCE(user_custom_roles.role_name,users.role) AS role,users.active,users.created_at FROM users LEFT JOIN user_custom_roles ON user_custom_roles.user_id=users.id ORDER BY users.id').fetchall()
     return {'users':[dict(row) for row in rows]}
 @app.post('/api/admin/users')
 def create_user(data:UserCreate,request:Request):
@@ -219,8 +219,12 @@ def update_role(role_name:str,data:CustomRoleInput,request:Request):
     with db_connect() as db:
         if not db.execute('SELECT name FROM custom_roles WHERE name=?',(role_name,)).fetchone():
             raise HTTPException(404,'Nie znaleziono roli')
-        if data.name.lower()!=role_name.lower() and db.execute('SELECT name FROM custom_roles WHERE name=?',(data.name,)).fetchone():
-            raise HTTPException(409,'Rola o tej nazwie już istnieje')
+        if data.name.lower()!=role_name.lower():
+            if db.execute('SELECT name FROM custom_roles WHERE name=?',(data.name,)).fetchone():
+                raise HTTPException(409,'Rola o tej nazwie już istnieje')
+            assigned=db.execute('SELECT COUNT(*) AS n FROM user_custom_roles WHERE role_name=?',(role_name,)).fetchone()['n']
+            if assigned:
+                raise HTTPException(409,'Najpierw przypisz użytkownikom inną rolę, a potem zmień nazwę tej roli')
         db.execute('UPDATE custom_roles SET name=?,permissions_json=?,updated_at=? WHERE name=?',(data.name,json.dumps(sorted(set(data.permissions))),now,role_name))
         audit(db,actor['id'],'edycja_roli',role_name+' -> '+data.name)
     return {'status':'zaktualizowano','name':data.name}
