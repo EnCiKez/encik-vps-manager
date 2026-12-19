@@ -168,3 +168,17 @@ def test_custom_role_rejects_unknown_permissions_and_protects_assigned_role(clie
     user_id = next(u['id'] for u in users if u['email'] == 'designer@example.com')
     client.put(f'/api/admin/users/{user_id}/role', json={'role': 'designer'})
     assert client.delete('/api/admin/roles/designer').status_code == 409
+
+
+def test_failed_attempts_do_not_lock_the_target_account(client):
+    for _ in range(5):
+        response = client.post('/api/auth/login', json={
+            'email': 'owner@example.com',
+            'password': 'WrongPassword!2026',
+        })
+        assert response.status_code == 401
+    successful = client.post('/api/auth/login', json={
+        'email': 'owner@example.com',
+        'password': 'StrongOwnerPassword!2026',
+    })
+    assert successful.status_code == 200
