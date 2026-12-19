@@ -706,7 +706,7 @@ def list_approvals(request: Request):
 
 @app.post("/api/approvals/{request_id}/decision")
 def decide_approval(request_id: int, data: ApprovalDecision, request: Request):
-    actor = owner_only(request)
+    actor = require_permission(request, "approvals.manage")
     now = datetime.now(timezone.utc).isoformat()
     with db_connect() as db:
         item = db.execute(
