@@ -214,3 +214,58 @@ def test_services_endpoint_returns_read_only_systemd_status(client, monkeypatch)
     assert data['available'] is True
     assert data['count'] == 2
     assert data['services'][0]['name'] == 'nginx.service'
+
+
+def test_site_access_is_restricted_to_assigned_domains(client):
+    login(client)
+    first = client.post('/api/sites', json={
+        'name': 'Strona firmowa',
+        'domain': 'firma.example',
+        'root_path': '/var/www/firma',
+    })
+    second = client.post('/api/sites', json={
+        'name': 'Sklep',
+        'domain': 'sklep.example',
+        'root_path': '/var/www/sklep',
+    })
+    assert first.status_code == 200
+    assert second.status_code == 200
+    created = client.post('/api/admin/users', json={
+        'email': 'webmaster-sites@example.com',
+        'password': 'StrongSitesPassword!2026',
+        'role': 'operator',
+    })
+    assert created.status_code == 200
+    users = client.get('/api/admin/users').json()['users']
+    user_id = next(u['id'] for u in users if u['email'] == 'webmaster-sites@example.com')
+    assigned = client.put(f'/api/admin/users/{user_id}/sites', json={
+        'site_ids': [first.json()['site_id']],
+        'access_level': 'read',
+    })
+    assert assigned.status_code == 200
+    client.post('/api/auth/logout')
+    login(client, 'webmaster-sites@example.com', 'StrongSitesPassword!2026')
+    visible = client.get('/api/sites').json()['sites']
+    assert [site['domain'] for site in visible] == ['firma.example']
+    assert client.get(f"/api/sites/{first.json()['site_id']}").status_code == 200
+    assert client.get(f"/api/sites/{second.json()['site_id']}").status_code == 404
+
+
+def test_site_registry_rejects_invalid_domains_and_non_owner_changes(client):
+    login(client)
+    invalid = client.post('/api/sites', json={
+        'name': 'Nieprawidłowa',
+        'domain': 'to nie domena',
+    })
+    assert invalid.status_code == 422
+    client.post('/api/admin/users', json={
+        'email': 'operator-sites@example.com',
+        'password': 'StrongOperatorPassword!2026',
+        'role': 'operator',
+    })
+    client.post('/api/auth/logout')
+    login(client, 'operator-sites@example.com', 'StrongOperatorPassword!2026')
+    assert client.post('/api/sites', json={
+        'name': 'Próba',
+        'domain': 'proba.example',
+    }).status_code == 403
