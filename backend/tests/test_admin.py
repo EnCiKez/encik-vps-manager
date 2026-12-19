@@ -192,3 +192,25 @@ def test_state_changing_requests_reject_foreign_origins(client):
     )
     assert response.status_code == 403
     assert response.json()['detail'] == 'Niedozwolone źródło żądania'
+
+
+def test_services_endpoint_returns_read_only_systemd_status(client, monkeypatch):
+    from types import SimpleNamespace
+    from backend.app import main
+
+    login(client)
+    monkeypatch.setattr(
+        main.subprocess,
+        'run',
+        lambda *args, **kwargs: SimpleNamespace(
+            returncode=0,
+            stdout='nginx.service loaded active running A high performance web server\\nssh.service loaded active running OpenSSH server\\n',
+            stderr='',
+        ),
+    )
+    response = client.get('/api/system/services')
+    assert response.status_code == 200
+    data = response.json()
+    assert data['available'] is True
+    assert data['count'] == 2
+    assert data['services'][0]['name'] == 'nginx.service'
