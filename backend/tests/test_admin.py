@@ -355,3 +355,43 @@ def test_approval_requests_are_audited_and_cannot_be_decided_twice(client):
     audit = client.get("/api/admin/audit").json()["events"]
     assert any(event["action"] == "wniosek_o_zatwierdzenie" for event in audit)
     assert any(event["action"] == "rozpatrzenie_wniosku" for event in audit)
+
+
+def test_site_access_can_expire_without_affecting_other_accounts(client):
+    from datetime import datetime, timedelta, timezone
+
+    login(client)
+    site = client.post("/api/sites", json={
+        "name": "Strona czasowa",
+        "domain": "czasowa.example",
+        "root_path": "/var/www/czasowa",
+    }).json()
+    client.post("/api/admin/users", json={
+        "email": "temporary-site@example.com",
+        "password": "StrongTemporarySitePassword!2026",
+        "role": "operator",
+    })
+    user_id = next(
+        u["id"] for u in client.get("/api/admin/users").json()["users"]
+        if u["email"] == "temporary-site@example.com"
+    )
+    expiry = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+    assigned = client.put(f"/api/admin/users/{user_id}/sites", json={
+        "site_ids": [site["site_id"]],
+        "access_level": "read",
+        "expires_at": expiry,
+    })
+    assert assigned.status_code == 200
+    assert assigned.json()["expires_at"] is not None
+    client.post("/api/auth/logout")
+    login(client, "temporary-site@example.com", "StrongTemporarySitePassword!2026")
+    assert len(client.get("/api/sites").json()["sites"]) == 1
+    client.post("/api/auth/logout")
+    with main.db_connect() as db:
+        db.execute(
+            "UPDATE user_site_access SET expires_at=? WHERE user_id=?",
+            ("2020-01-01T00:00:00+00:00", user_id),
+        )
+    login(client, "temporary-site@example.com", "StrongTemporarySitePassword!2026")
+    assert client.get("/api/sites").json()["sites"] == []
+    assert client.get(f"/api/sites/{site['site_id']}").status_code == 404
