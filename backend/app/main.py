@@ -23,8 +23,15 @@ COOKIE = "encik_session"
 TTL = 28800
 SECURE = os.getenv("ENCiK_COOKIE_SECURE", "false").lower() == "true"
 ORIGIN = os.getenv("ENCiK_ALLOWED_ORIGIN", "http://localhost:5173")
+DOCS_ENABLED = os.getenv("ENCiK_ENABLE_API_DOCS", "true").lower() == "true"
 
-app = FastAPI(title="EnCiK VPS Manager API", version="0.4.0")
+app = FastAPI(
+    title="EnCiK VPS Manager API",
+    version="0.4.0",
+    docs_url="/docs" if DOCS_ENABLED else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if DOCS_ENABLED else None,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[ORIGIN],
