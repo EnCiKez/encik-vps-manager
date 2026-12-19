@@ -731,6 +731,24 @@ def list_sites(request: Request):
     return {"sites": [dict(row) for row in rows]}
 
 
+@app.get("/api/domains")
+def list_domains(request: Request):
+    user = require_permission(request, "domains.read")
+    with db_connect() as db:
+        if user["role"] == "owner":
+            rows = db.execute(
+                "SELECT id,name,domain,status,created_at FROM sites ORDER BY domain"
+            ).fetchall()
+        else:
+            rows = db.execute(
+                """SELECT sites.id,sites.name,sites.domain,sites.status,sites.created_at
+                   FROM sites JOIN user_site_access ON user_site_access.site_id=sites.id
+                   WHERE user_site_access.user_id=? ORDER BY sites.domain""",
+                (user["id"],),
+            ).fetchall()
+    return {"domains": [dict(row) for row in rows]}
+
+
 @app.post("/api/sites")
 def create_site(data: SiteCreate, request: Request):
     actor = owner_only(request)
