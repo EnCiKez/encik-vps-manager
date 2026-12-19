@@ -145,6 +145,24 @@ def init_db():
                 role_name TEXT NOT NULL REFERENCES custom_roles(name) ON DELETE RESTRICT
             )"""
         )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS sites(
+                id INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                domain TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                root_path TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'registered',
+                created_at TEXT NOT NULL
+            )"""
+        )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS user_site_access(
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+                access_level TEXT NOT NULL CHECK(access_level IN ('read','manage')),
+                PRIMARY KEY(user_id,site_id)
+            )"""
+        )
         db.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at)")
         db.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
@@ -177,6 +195,13 @@ class CustomRoleInput(BaseModel):
 
 class AssignRoleInput(BaseModel):
     role: str = Field(min_length=3, max_length=40)
+class SiteCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    domain: str = Field(min_length=4, max_length=253, pattern=r"^(?=.{1,253}$)([a-zA-Z0-9-]+\\.)+[a-zA-Z]{2,}$")
+    root_path: str = Field(default="", max_length=255)
+class SiteAccessInput(BaseModel):
+    site_ids: list[int] = Field(max_length=200)
+    access_level: str = Field(default="read", pattern="^(read|manage)$")
 
 
 def current_user(request: Request):
@@ -575,3 +600,103 @@ def assign_user_role(user_id: int, data: AssignRoleInput, request: Request):
             raise HTTPException(404, "Nie znaleziono roli")
         audit(db, actor["id"], "zmiana_roli_uzytkownika", target["email"] + " / " + data.role)
     return {"status": "zaktualizowano", "role": data.role}
+
+@app.get("/api/sites")
+def list_sites(request: Request):
+    user = require_permission(request, "sites.read")
+    with db_connect() as db:
+        if user["role"] == "owner":
+            rows = db.execute("SELECT id,name,domain,root_path,status,created_at FROM sites ORDER BY name").fetchall()
+        else:
+            rows = db.execute(
+                """SELECT sites.id,sites.name,sites.domain,sites.root_path,sites.status,sites.created_at
+                   FROM sites JOIN user_site_access ON user_site_access.site_id=sites.id
+                   WHERE user_site_access.user_id=? ORDER BY sites.name""",
+                (user["id"],),
+            ).fetchall()
+    return {"sites": [dict(row) for row in rows]}
+
+
+@app.post("/api/sites")
+def create_site(data: SiteCreate, request: Request):
+    actor = owner_only(request)
+    domain = data.domain.strip().lower()
+    now = datetime.now(timezone.utc).isoformat()
+    with db_connect() as db:
+        try:
+            cursor = db.execute(
+                "INSERT INTO sites(name,domain,root_path,status,created_at) VALUES(?,?,?,?,?)",
+                (data.name.strip(), domain, data.root_path.strip(), "registered", now),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "Ta domena jest już zarejestrowana")
+        site_id = cursor.lastrowid
+        audit(db, actor["id"], "dodanie_strony", domain)
+    return {"status": "utworzono", "site_id": site_id}
+
+
+@app.get("/api/sites/{site_id}")
+def get_site(site_id: int, request: Request):
+    user = require_permission(request, "sites.read")
+    with db_connect() as db:
+        if user["role"] != "owner":
+            access = db.execute(
+                "SELECT access_level FROM user_site_access WHERE user_id=? AND site_id=?",
+                (user["id"], site_id),
+            ).fetchone()
+            if not access:
+                raise HTTPException(404, "Nie znaleziono strony")
+        row = db.execute(
+            "SELECT id,name,domain,root_path,status,created_at FROM sites WHERE id=?",
+            (site_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Nie znaleziono strony")
+    return {"site": dict(row)}
+
+
+@app.get("/api/admin/users/{user_id}/sites")
+def get_user_sites(user_id: int, request: Request):
+    owner_only(request)
+    with db_connect() as db:
+        if not db.execute("SELECT id FROM users WHERE id=?", (user_id,)).fetchone():
+            raise HTTPException(404, "Nie znaleziono użytkownika")
+        rows = db.execute(
+            """SELECT sites.id,sites.name,sites.domain,user_site_access.access_level
+               FROM user_site_access JOIN sites ON sites.id=user_site_access.site_id
+               WHERE user_site_access.user_id=? ORDER BY sites.name""",
+            (user_id,),
+        ).fetchall()
+    return {"sites": [dict(row) for row in rows]}
+
+
+@app.put("/api/admin/users/{user_id}/sites")
+def set_user_sites(user_id: int, data: SiteAccessInput, request: Request):
+    actor = owner_only(request)
+    if len(set(data.site_ids)) != len(data.site_ids):
+        raise HTTPException(422, "Lista stron zawiera powtórzone identyfikatory")
+    with db_connect() as db:
+        target = db.execute("SELECT id,email,role FROM users WHERE id=?", (user_id,)).fetchone()
+        if not target:
+            raise HTTPException(404, "Nie znaleziono użytkownika")
+        if target["role"] == "owner":
+            raise HTTPException(403, "Nie można ograniczać dostępu właściciela")
+        if data.site_ids:
+            placeholders = ",".join("?" for _ in data.site_ids)
+            found = db.execute(
+                f"SELECT COUNT(*) AS n FROM sites WHERE id IN ({placeholders})",
+                tuple(data.site_ids),
+            ).fetchone()["n"]
+            if found != len(data.site_ids):
+                raise HTTPException(404, "Co najmniej jedna wskazana strona nie istnieje")
+        db.execute("DELETE FROM user_site_access WHERE user_id=?", (user_id,))
+        db.executemany(
+            "INSERT INTO user_site_access(user_id,site_id,access_level) VALUES(?,?,?)",
+            [(user_id, site_id, data.access_level) for site_id in data.site_ids],
+        )
+        audit(
+            db, actor["id"], "zmiana_dostepu_do_stron",
+            target["email"] + " / " + str(len(data.site_ids)) + " stron / " + data.access_level,
+        )
+    return {"status": "zaktualizowano", "site_count": len(data.site_ids), "access_level": data.access_level}
+
