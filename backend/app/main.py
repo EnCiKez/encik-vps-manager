@@ -20,6 +20,7 @@ from .permissions import AVAILABLE_PERMISSIONS, permissions_for_role
 BASE_DIR = Path(__file__).resolve().parents[2]
 DB_PATH = Path(os.getenv("ENCiK_DB_PATH", str(BASE_DIR / "data" / "encik.db")))
 FILES_ROOT = Path(os.getenv("ENCiK_FILES_ROOT", "/var/www")).resolve()
+BACKUP_DIR = Path(os.getenv("ENCiK_BACKUP_DIR", str(BASE_DIR / "data" / "backups")))
 COOKIE = "encik_session"
 TTL = 28800
 SECURE = os.getenv("ENCiK_COOKIE_SECURE", "false").lower() == "true"
@@ -358,6 +359,67 @@ def auth_permissions(request: Request):
     user = current_user(request)
     return {"role": user["role"], "permissions": user_permissions(user)}
 
+
+
+
+@app.get("/api/system/backups")
+def list_backups(request: Request):
+    require_permission(request, "backups.read")
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    backups = []
+    for path in sorted(BACKUP_DIR.glob("*.db"), key=lambda item: item.stat().st_mtime, reverse=True):
+        try:
+            stat = path.stat()
+            backups.append({
+                "name": path.name,
+                "size": stat.st_size,
+                "created_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+            })
+        except OSError:
+            continue
+    return {"backups": backups}
+
+
+@app.post("/api/system/backups")
+def create_backup(request: Request):
+    actor = require_permission(request, "backups.create")
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(BACKUP_DIR, 0o700)
+    except OSError:
+        pass
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    filename = f"encik-{stamp}-{secrets.token_hex(3)}.db"
+    destination = BACKUP_DIR / filename
+    source_db = None
+    target_db = None
+    try:
+        source_db = sqlite3.connect(DB_PATH, timeout=10)
+        target_db = sqlite3.connect(destination)
+        source_db.backup(target_db)
+        target_db.close()
+        target_db = None
+        os.chmod(destination, 0o600)
+    except (sqlite3.Error, OSError) as exc:
+        if target_db:
+            target_db.close()
+        if destination.exists():
+            destination.unlink()
+        raise HTTPException(500, "Nie udało się utworzyć kopii zapasowej") from exc
+    finally:
+        if source_db:
+            source_db.close()
+    with db_connect() as db:
+        audit(db, actor["id"], "utworzenie_kopii_zapasowej", filename)
+    stat = destination.stat()
+    return {
+        "status": "utworzono",
+        "backup": {
+            "name": filename,
+            "size": stat.st_size,
+            "created_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+        },
+    }
 
 
 @app.get("/api/files")
