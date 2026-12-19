@@ -142,9 +142,29 @@ def init_db():
         db.execute(
             """CREATE TABLE IF NOT EXISTS user_custom_roles(
                 user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-                role_name TEXT NOT NULL REFERENCES custom_roles(name) ON DELETE RESTRICT
+                role_name TEXT NOT NULL REFERENCES custom_roles(name) ON DELETE RESTRICT,
+                expires_at TEXT
             )"""
         )
+        custom_role_columns = {row["name"] for row in db.execute("PRAGMA table_info(user_custom_roles)")}
+        if "expires_at" not in custom_role_columns:
+            db.execute("ALTER TABLE user_custom_roles ADD COLUMN expires_at TEXT")
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS approval_requests(
+                id INTEGER PRIMARY KEY,
+                requested_by INTEGER NOT NULL REFERENCES users(id),
+                title TEXT NOT NULL,
+                operation TEXT NOT NULL,
+                target TEXT NOT NULL DEFAULT '',
+                details TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected')),
+                decided_by INTEGER REFERENCES users(id),
+                decision_note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                decided_at TEXT
+            )"""
+        )
+        db.execute("CREATE INDEX IF NOT EXISTS idx_approvals_status ON approval_requests(status,created_at)")
         db.execute(
             """CREATE TABLE IF NOT EXISTS sites(
                 id INTEGER PRIMARY KEY,
@@ -195,6 +215,21 @@ class CustomRoleInput(BaseModel):
 
 class AssignRoleInput(BaseModel):
     role: str = Field(min_length=3, max_length=40)
+    expires_at: str | None = Field(default=None, max_length=40)
+
+
+class ApprovalCreate(BaseModel):
+    title: str = Field(min_length=4, max_length=120)
+    operation: str = Field(min_length=3, max_length=80, pattern="^[a-zA-Z0-9_.-]+$")
+    target: str = Field(default="", max_length=253)
+    details: str = Field(default="", max_length=2000)
+
+
+class ApprovalDecision(BaseModel):
+    decision: str = Field(pattern="^(approved|rejected)$")
+    note: str = Field(default="", max_length=1000)
+
+
 class SiteCreate(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     domain: str = Field(min_length=4, max_length=253, pattern=r"^(?=.{1,253}$)([a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$")
@@ -211,13 +246,18 @@ def current_user(request: Request):
     with db_connect() as db:
         row = db.execute(
             """SELECT users.id, users.email,
-                      COALESCE(user_custom_roles.role_name, users.role) AS role,
+                      COALESCE(
+                        CASE WHEN user_custom_roles.expires_at IS NULL
+                                  OR user_custom_roles.expires_at > ?
+                             THEN user_custom_roles.role_name END,
+                        users.role
+                      ) AS role,
                       users.active
                FROM sessions
                JOIN users ON users.id = sessions.user_id
                LEFT JOIN user_custom_roles ON user_custom_roles.user_id = users.id
                WHERE sessions.token_hash = ? AND sessions.expires_at >= ?""",
-            (token_hash(token), int(time.time())),
+            (datetime.now(timezone.utc).isoformat(), token_hash(token), int(time.time())),
         ).fetchone()
     if not row or not row["active"]:
         raise HTTPException(401, "Sesja wygasła lub konto jest zablokowane")
@@ -230,8 +270,9 @@ def user_permissions(user):
             """SELECT custom_roles.permissions_json
                FROM user_custom_roles
                JOIN custom_roles ON custom_roles.name = user_custom_roles.role_name
-               WHERE user_custom_roles.user_id = ?""",
-            (user["id"],),
+               WHERE user_custom_roles.user_id = ?
+                 AND (user_custom_roles.expires_at IS NULL OR user_custom_roles.expires_at > ?)""",
+            (user["id"], datetime.now(timezone.utc).isoformat()),
         ).fetchone()
     if row:
         try:
@@ -588,10 +629,22 @@ def assign_user_role(user_id: int, data: AssignRoleInput, request: Request):
             "SELECT name FROM custom_roles WHERE name=?", (data.role,)
         ).fetchone()
         if custom:
+            expires_at = None
+            if data.expires_at:
+                try:
+                    parsed_expiry = datetime.fromisoformat(data.expires_at.replace("Z", "+00:00"))
+                except ValueError:
+                    raise HTTPException(422, "Termin ważności musi być poprawną datą ISO 8601")
+                if parsed_expiry.tzinfo is None:
+                    raise HTTPException(422, "Termin ważności musi zawierać strefę czasową")
+                if parsed_expiry <= datetime.now(timezone.utc):
+                    raise HTTPException(422, "Termin ważności musi przypadać w przyszłości")
+                expires_at = parsed_expiry.astimezone(timezone.utc).isoformat()
             db.execute(
-                """INSERT INTO user_custom_roles(user_id,role_name) VALUES(?,?)
-                   ON CONFLICT(user_id) DO UPDATE SET role_name=excluded.role_name""",
-                (user_id, data.role),
+                """INSERT INTO user_custom_roles(user_id,role_name,expires_at) VALUES(?,?,?)
+                   ON CONFLICT(user_id) DO UPDATE SET
+                   role_name=excluded.role_name, expires_at=excluded.expires_at""",
+                (user_id, data.role, expires_at),
             )
         elif data.role in {"administrator", "operator", "observer"}:
             db.execute("DELETE FROM user_custom_roles WHERE user_id=?", (user_id,))
@@ -599,7 +652,73 @@ def assign_user_role(user_id: int, data: AssignRoleInput, request: Request):
         else:
             raise HTTPException(404, "Nie znaleziono roli")
         audit(db, actor["id"], "zmiana_roli_uzytkownika", target["email"] + " / " + data.role)
-    return {"status": "zaktualizowano", "role": data.role}
+    return {"status": "zaktualizowano", "role": data.role, "expires_at": expires_at if custom else None}
+
+
+@app.post("/api/approvals")
+def create_approval(data: ApprovalCreate, request: Request):
+    actor = require_permission(request, "approvals.request")
+    now = datetime.now(timezone.utc).isoformat()
+    with db_connect() as db:
+        cursor = db.execute(
+            """INSERT INTO approval_requests
+               (requested_by,title,operation,target,details,created_at)
+               VALUES(?,?,?,?,?,?)""",
+            (actor["id"], data.title.strip(), data.operation, data.target.strip(),
+             data.details.strip(), now),
+        )
+        request_id = cursor.lastrowid
+        audit(db, actor["id"], "wniosek_o_zatwierdzenie", f"#{request_id} / {data.operation} / {data.target}")
+    return {"status": "oczekuje", "request_id": request_id}
+
+
+@app.get("/api/approvals")
+def list_approvals(request: Request):
+    actor = require_permission(request, "approvals.read")
+    with db_connect() as db:
+        if "approvals.manage" in user_permissions(actor) or actor["role"] == "owner":
+            rows = db.execute(
+                """SELECT a.*,u.email AS requester_email,d.email AS decider_email
+                   FROM approval_requests a
+                   JOIN users u ON u.id=a.requested_by
+                   LEFT JOIN users d ON d.id=a.decided_by
+                   ORDER BY CASE a.status WHEN 'pending' THEN 0 ELSE 1 END,a.id DESC
+                   LIMIT 300"""
+            ).fetchall()
+        else:
+            rows = db.execute(
+                """SELECT a.*,u.email AS requester_email,d.email AS decider_email
+                   FROM approval_requests a
+                   JOIN users u ON u.id=a.requested_by
+                   LEFT JOIN users d ON d.id=a.decided_by
+                   WHERE a.requested_by=? ORDER BY a.id DESC LIMIT 100""",
+                (actor["id"],),
+            ).fetchall()
+    return {"requests": [dict(row) for row in rows]}
+
+
+@app.post("/api/approvals/{request_id}/decision")
+def decide_approval(request_id: int, data: ApprovalDecision, request: Request):
+    actor = owner_only(request)
+    now = datetime.now(timezone.utc).isoformat()
+    with db_connect() as db:
+        item = db.execute(
+            "SELECT id,status,operation,target FROM approval_requests WHERE id=?",
+            (request_id,),
+        ).fetchone()
+        if not item:
+            raise HTTPException(404, "Nie znaleziono wniosku")
+        if item["status"] != "pending":
+            raise HTTPException(409, "Ten wniosek został już rozpatrzony")
+        db.execute(
+            """UPDATE approval_requests
+               SET status=?,decided_by=?,decision_note=?,decided_at=? WHERE id=? AND status='pending'""",
+            (data.decision, actor["id"], data.note.strip(), now, request_id),
+        )
+        audit(db, actor["id"], "rozpatrzenie_wniosku",
+              f"#{request_id} / {data.decision} / {item['operation']} / {item['target']}")
+    return {"status": data.decision}
+
 
 @app.get("/api/sites")
 def list_sites(request: Request):
