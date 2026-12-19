@@ -15,7 +15,9 @@ jobs:
       - name: Instalacja zależności
         run: pip install -r backend/requirements.txt
       - name: Kontrola składni Pythona
-        run: python -m compileall -q backend/app
+        run: python -m compileall -q backend/app backend/tests
+      - name: Testy backendu
+        run: pytest -q backend/tests
   frontend:
     runs-on: ubuntu-latest
     steps:
