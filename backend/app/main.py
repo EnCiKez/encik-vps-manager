@@ -76,7 +76,7 @@ def login(data:LoginInput,response:Response):
         if not user or not user['active'] or not verify_password(data.password,user['password_hash']):
             failures=(attempt['failures'] if attempt else 0)+1; locked=now+900 if failures>=5 else 0
             db.execute('INSERT INTO login_attempts(email,failures,locked_until) VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET failures=excluded.failures,locked_until=excluded.locked_until',(email,failures,locked))
-            raise HTTPException(401,'Nieprawidłowy e-mail lub hasło')
+            db.commit()  # Zachowaj licznik błędnych prób przed zwróceniem błędu.\n            raise HTTPException(401,'Nieprawidłowy e-mail lub hasło')
         db.execute('DELETE FROM login_attempts WHERE email=?',(email,))
         token=secrets.token_urlsafe(48); db.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',(token_hash(token),user['id'],now+TTL))
         audit(db,user['id'],'logowanie','Poprawne logowanie')
