@@ -12,7 +12,7 @@ Autorski panel administracyjny VPS. Interfejs po polsku, ciemny styl z neonowymi
 
 ## Funkcje dostępne w obecnym etapie
 
-- Logowanie, sesje HTTP-only, hashowanie haseł PBKDF2 i limit prób logowania według adresu IP.
+- Logowanie, sesje HTTP-only, hashowanie haseł PBKDF2, limit prób logowania według adresu IP oraz zmiana hasła z unieważnieniem pozostałych sesji.
 - Kontrola Origin dla żądań zmieniających dane oraz nagłówki bezpieczeństwa.
 - Role systemowe i własne role z indywidualnymi uprawnieniami sprawdzanymi na backendzie.
 - Konta użytkowników, blokowanie kont i dziennik audytowy.
