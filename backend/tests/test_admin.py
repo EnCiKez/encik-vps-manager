@@ -308,6 +308,14 @@ def test_custom_role_expiry_requires_timezone_and_future_date(client):
     client.post("/api/auth/logout")
     login(client, "temporary@example.com", "StrongTemporaryPassword!2026")
     assert client.get("/api/auth/permissions").json()["role"] == "temporary_webmaster"
+    client.post("/api/auth/logout")
+    with main.db_connect() as db:
+        db.execute(
+            "UPDATE user_custom_roles SET expires_at=? WHERE user_id=?",
+            ("2020-01-01T00:00:00+00:00", user_id),
+        )
+    login(client, "temporary@example.com", "StrongTemporaryPassword!2026")
+    assert client.get("/api/auth/permissions").json()["role"] == "observer"
 
 
 def test_approval_requests_are_audited_and_cannot_be_decided_twice(client):
