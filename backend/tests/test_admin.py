@@ -353,3 +353,24 @@ def test_scheduled_backup_script_creates_verified_private_copy(client, tmp_path,
     assert backups[0].stat().st_mode & 0o777 == 0o600
     with __import__('sqlite3').connect(backups[0]) as backup:
         assert backup.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
+
+def test_user_can_change_password_and_keep_only_current_session(client):
+    login(client)
+    changed = client.post('/api/auth/change-password', json={
+        'current_password': 'StrongOwnerPassword!2026',
+        'new_password': 'EvenStrongerOwnerPassword!2027',
+    })
+    assert changed.status_code == 200
+    assert client.get('/api/auth/me').status_code == 200
+    client.post('/api/auth/logout')
+    old_login = client.post('/api/auth/login', json={
+        'email': 'owner@example.com',
+        'password': 'StrongOwnerPassword!2026',
+    })
+    assert old_login.status_code == 401
+    new_login = client.post('/api/auth/login', json={
+        'email': 'owner@example.com',
+        'password': 'EvenStrongerOwnerPassword!2027',
+    })
+    assert new_login.status_code == 200
