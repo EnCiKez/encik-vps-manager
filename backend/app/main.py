@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import sqlite3
+import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -323,6 +324,37 @@ def logout(request: Request, response: Response):
 def auth_permissions(request: Request):
     user = current_user(request)
     return {"role": user["role"], "permissions": user_permissions(user)}
+
+
+@app.get("/api/system/services")
+def system_services(request: Request):
+    require_permission(request, "services.read")
+    try:
+        result = subprocess.run(
+            ["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--no-pager"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except FileNotFoundError:
+        return {"available": False, "services": [], "message": "System nie udostępnia systemctl."}
+    except subprocess.TimeoutExpired:
+        raise HTTPException(504, "Przekroczono czas odczytu usług systemowych")
+    if result.returncode not in (0, 1):
+        raise HTTPException(503, "Nie udało się odczytać usług systemowych")
+    services = []
+    for line in result.stdout.splitlines():
+        parts = line.split(maxsplit=4)
+        if len(parts) >= 4:
+            services.append({
+                "name": parts[0],
+                "load": parts[1],
+                "active": parts[2],
+                "state": parts[3],
+                "description": parts[4] if len(parts) > 4 else "",
+            })
+    return {"available": True, "services": services, "count": len(services)}
 
 
 @app.get("/api/system/metrics")
