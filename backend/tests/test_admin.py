@@ -341,7 +341,7 @@ def test_scheduled_backup_script_creates_verified_private_copy(client, tmp_path,
     env['ENCiK_BACKUP_DIR'] = str(backup_dir)
     result = subprocess.run(
         [sys.executable, 'deploy/backup_db.py'],
-        cwd=str(main.BASE_DIR.parent),
+        cwd=str(main.BASE_DIR),
         env=env,
         capture_output=True,
         text=True,
