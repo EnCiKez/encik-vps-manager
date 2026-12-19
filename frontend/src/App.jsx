@@ -70,6 +70,13 @@ const permissionOptions = [
  ["backups.read","Podgląd kopii"],["backups.create","Tworzenie kopii"],["audit.read","Historia działań"],["users.read","Podgląd użytkowników"],["users.manage","Zarządzanie użytkownikami"]
 ];
 
+const roleTemplates = [
+ {name:"Webmaster",permissions:["dashboard.read","sites.read","sites.manage","domains.read"]},
+ {name:"Serwisant_VPS",permissions:["dashboard.read","monitoring.read","services.read","services.manage"]},
+ {name:"Grafik",permissions:["dashboard.read","files.read","files.write","sites.read"]},
+ {name:"SEO_Manager",permissions:["dashboard.read","sites.read","domains.read"]}
+];
+
 function RoleView({user}){
  const [roles,setRoles]=useState([]),[users,setUsers]=useState([]),[name,setName]=useState(""),[editingRole,setEditingRole]=useState(""),[selected,setSelected]=useState(["dashboard.read"]),[userId,setUserId]=useState(""),[assignedRole,setAssignedRole]=useState(""),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
  const owner=user.role==="owner";
@@ -116,6 +123,7 @@ function RoleView({user}){
    <form className="role-panel" onSubmit={create}>
     <div className="role-panel-head"><div><b>Nowa rola</b><small>Wybierz dostęp do poszczególnych modułów.</small></div><span className="panel-count">RBAC / 01</span></div>
     <label className="role-label">NAZWA ROLI</label><input className="role-name-input" required minLength={3} maxLength={40} pattern="[a-zA-Z0-9_-]+" value={name} onChange={e=>setName(e.target.value)} placeholder="np. webmaster"/>
+    <div className="role-template-head">GOTOWE ZESTAWY</div><div className="role-template-list">{roleTemplates.map(t=><button type="button" className="role-template" key={t.name} onClick={()=>{setName(t.name);setEditingRole("");setSelected(t.permissions)}}>{t.name.replace("_"," ")}</button>)}</div>
     <div className="role-permission-head"><span>UPRAWNIENIA</span><small>{selected.length} zaznaczonych</small></div>
     <div className="permission-list">{permissionOptions.map(([key,label])=><label className="permission-option" key={key}><input type="checkbox" checked={selected.includes(key)} onChange={e=>setSelected(old=>e.target.checked?[...old,key]:old.filter(x=>x!==key))}/><span>{label}</span><code>{key}</code></label>)}</div>
     <div className="role-form-actions"><button className="admin-primary" disabled={busy||!name.trim()||!selected.length}>{editingRole?"ZAPISZ ZMIANY":"UTWÓRZ ROLĘ"}</button>{editingRole&&<button type="button" className="admin-action" onClick={()=>{setName("");setEditingRole("");setSelected(["dashboard.read"])}}>ANULUJ</button>}</div>
