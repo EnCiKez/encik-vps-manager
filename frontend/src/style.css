@@ -26,3 +26,5 @@
 
 .database-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:14px}.database-summary article{padding:15px;border:1px solid #ffffff14;border-radius:8px;background:#111723}.database-summary small{display:block;color:#7f8ba5;font:8px 'DM Mono';letter-spacing:.8px;margin-bottom:8px}.database-summary b{font:15px 'Space Grotesk';color:#dbe5f5}
 @media(max-width:700px){.database-summary{grid-template-columns:1fr 1fr}}@media(max-width:420px){.database-summary{grid-template-columns:1fr}}
+
+.settings-password{max-width:560px}.settings-password input{display:block;width:100%;padding:11px;border:1px solid #30394f;border-radius:5px;background:#0b101a;color:#eaf1ff;font:10px 'DM Sans';outline:none;margin-bottom:8px}.settings-password input:focus{border-color:#5ce8df}.settings-password .admin-primary{margin-top:14px}
