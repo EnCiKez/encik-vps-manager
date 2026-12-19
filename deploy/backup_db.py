@@ -23,19 +23,31 @@ def main():
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     filename = f"encik-auto-{stamp}-{secrets.token_hex(3)}.db"
     destination = BACKUP_DIR / filename
+    temporary = BACKUP_DIR / (filename + ".tmp")
     source = None
     target = None
+    check = None
 
     try:
         source = sqlite3.connect(DB_PATH, timeout=15)
-        target = sqlite3.connect(destination)
+        target = sqlite3.connect(temporary)
         source.backup(target)
         target.close()
         target = None
-        os.chmod(destination, 0o600)
+        check = sqlite3.connect(temporary)
+        integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
+        check.close()
+        check = None
+        if integrity != "ok":
+            raise sqlite3.DatabaseError("Kontrola integralności kopii nie powiodła się")
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, destination)
     except (sqlite3.Error, OSError) as exc:
         if target is not None:
             target.close()
+        if check is not None:
+            check.close()
+        temporary.unlink(missing_ok=True)
         destination.unlink(missing_ok=True)
         raise SystemExit(f"Nie udało się utworzyć kopii: {exc}") from exc
     finally:
