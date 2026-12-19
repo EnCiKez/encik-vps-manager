@@ -94,17 +94,16 @@ def login(data:LoginInput,response:Response,request:Request):
             raise HTTPException(429,'Zbyt wiele prób logowania z tego adresu. Spróbuj ponownie za 15 minut.')
         if ip_attempt and now-ip_attempt['window_started']>=900:
             db.execute('DELETE FROM login_ip_attempts WHERE ip=?',(client_ip,))
-        attempt=db.execute('SELECT failures,locked_until FROM login_attempts WHERE email=?',(email,)).fetchone()
-        if attempt and attempt['locked_until']>now: raise HTTPException(429,'Za dużo prób logowania. Spróbuj ponownie za 15 minut.')
         user=db.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
         if not user or not user['active'] or not verify_password(data.password,user['password_hash']):
-            failures=(attempt['failures'] if attempt else 0)+1; locked=now+900 if failures>=5 else 0
-            db.execute('INSERT INTO login_attempts(email,failures,locked_until) VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET failures=excluded.failures,locked_until=excluded.locked_until',(email,failures,locked))
+            # Limit jest przypisany do źródłowego adresu IP, a nie do konta.
+            # Dzięki temu osoba trzecia nie może zablokować cudzego konta,
+            # wysyłając kilka błędnych haseł na znany adres e-mail.
             ip_failures=(ip_attempt['failures'] if ip_attempt and now-ip_attempt['window_started']<900 else 0)+1
             window_started=ip_attempt['window_started'] if ip_attempt and now-ip_attempt['window_started']<900 else now
             ip_locked=now+900 if ip_failures>=20 else 0
             db.execute('INSERT INTO login_ip_attempts(ip,failures,window_started,locked_until) VALUES(?,?,?,?) ON CONFLICT(ip) DO UPDATE SET failures=excluded.failures,window_started=excluded.window_started,locked_until=excluded.locked_until',(client_ip,ip_failures,window_started,ip_locked))
-            db.commit()  # Zachowaj licznik błędnych prób przed zwróceniem błędu.
+            db.commit()
             raise HTTPException(401,'Nieprawidłowy e-mail lub hasło')
         db.execute('DELETE FROM login_attempts WHERE email=?',(email,))
         db.execute('DELETE FROM login_ip_attempts WHERE ip=?',(client_ip,))
