@@ -5,7 +5,7 @@ import psutil
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, EmailStr
-from .permissions import permissions_for_role
+from .permissions import permissions_for_role, has_permission
 
 BASE_DIR=Path(__file__).resolve().parents[2]
 DB_PATH=Path(os.getenv('ENCiK_DB_PATH',str(BASE_DIR/'data'/'encik.db')))
@@ -57,10 +57,14 @@ def current_user(request):
         row=db.execute('SELECT users.id,users.email,users.role,users.active FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>=?',(token_hash(token),int(time.time()))).fetchone()
     if not row or not row['active']: raise HTTPException(401,'Sesja wygasła lub konto jest zablokowane')
     return {'id':row['id'],'email':row['email'],'role':row['role']}
-def admin_user(request):
+def require_permission(request, permission):
     user=current_user(request)
-    if user['role'] not in ('owner','administrator'): raise HTTPException(403,'Brak uprawnień')
+    if not has_permission(user['role'], permission):
+        raise HTTPException(403,'Brak uprawnień do wykonania tej operacji')
     return user
+
+def admin_user(request):
+    return require_permission(request, 'users.read')
 @app.on_event('startup')
 def startup(): init_db()
 @app.get('/')
@@ -97,11 +101,11 @@ def logout(request:Request,response:Response):
     return {'status':'wylogowano'}
 @app.get('/api/system/metrics')
 def system_metrics(request:Request):
-    current_user(request); memory=psutil.virtual_memory(); disk=psutil.disk_usage('/'); net=psutil.net_io_counters()
+    require_permission(request, 'monitoring.read'); memory=psutil.virtual_memory(); disk=psutil.disk_usage('/'); net=psutil.net_io_counters()
     return {'cpu_percent':psutil.cpu_percent(interval=0.15),'memory_percent':memory.percent,'memory_used_gb':round(memory.used/1024**3,2),'memory_total_gb':round(memory.total/1024**3,2),'disk_percent':disk.percent,'disk_used_gb':round(disk.used/1024**3,1),'disk_total_gb':round(disk.total/1024**3,1),'uptime_seconds':int(time.time()-psutil.boot_time()),'network_sent_mb':round(net.bytes_sent/1024**2,1),'network_recv_mb':round(net.bytes_recv/1024**2,1),'hostname':os.uname().nodename,'platform':os.uname().sysname,'timestamp':datetime.now(timezone.utc).isoformat()}
 @app.get('/api/admin/summary')
 def admin_summary(request:Request):
-    user=admin_user(request)
+    user=require_permission(request, 'users.read')
     with db_connect() as db: count=db.execute('SELECT COUNT(*) AS n FROM users').fetchone()['n']
     return {'users':count,'role':user['role']}
 @app.get('/api/admin/users')
@@ -111,7 +115,7 @@ def list_users(request:Request):
     return {'users':[dict(row) for row in rows]}
 @app.post('/api/admin/users')
 def create_user(data:UserCreate,request:Request):
-    actor=admin_user(request)
+    actor=require_permission(request, 'users.manage')
     if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może dodawać konta')
     with db_connect() as db:
         if db.execute('SELECT id FROM users WHERE email=?',(str(data.email).lower(),)).fetchone(): raise HTTPException(409,'Konto z tym adresem już istnieje')
@@ -120,7 +124,7 @@ def create_user(data:UserCreate,request:Request):
     return {'status':'utworzono'}
 @app.post('/api/admin/users/{user_id}/toggle')
 def toggle_user(user_id:int,request:Request):
-    actor=admin_user(request)
+    actor=require_permission(request, 'users.manage')
     with db_connect() as db:
         target=db.execute('SELECT id,email,role,active FROM users WHERE id=?',(user_id,)).fetchone()
         if not target: raise HTTPException(404,'Nie znaleziono konta')
@@ -135,7 +139,7 @@ def toggle_user(user_id:int,request:Request):
 
 @app.get('/api/admin/audit')
 def list_audit(request:Request):
-    admin_user(request)
+    require_permission(request, 'audit.read')
     with db_connect() as db:
         rows=db.execute("""SELECT audit_logs.id,audit_logs.action,audit_logs.detail,audit_logs.created_at,users.email
             FROM audit_logs LEFT JOIN users ON users.id=audit_logs.user_id
