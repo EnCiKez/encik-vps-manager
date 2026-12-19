@@ -310,6 +310,7 @@ def test_owner_can_create_private_database_backup(client, tmp_path, monkeypatch)
     backup_path = backup_dir / backup['name']
     assert backup_path.exists()
     assert backup_path.stat().st_mode & 0o777 == 0o600
+    assert not list(backup_dir.glob('*.tmp'))
     listed = client.get('/api/system/backups')
     assert listed.status_code == 200
     assert listed.json()['backups'][0]['name'] == backup['name']
