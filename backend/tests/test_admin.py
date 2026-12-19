@@ -269,3 +269,27 @@ def test_site_registry_rejects_invalid_domains_and_non_owner_changes(client):
         'name': 'Próba',
         'domain': 'proba.example',
     }).status_code == 403
+
+
+def test_file_manager_is_read_only_and_blocks_path_traversal(client, tmp_path, monkeypatch):
+    from backend.app import main
+
+    root = tmp_path / 'webroot'
+    site = root / 'firma'
+    site.mkdir(parents=True)
+    (site / 'index.html').write_text('<h1>Test</h1>', encoding='utf-8')
+    (site / '.secret').write_text('hidden', encoding='utf-8')
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'secret.txt').write_text('private', encoding='utf-8')
+    (root / 'escape').symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(main, 'FILES_ROOT', root)
+    login(client)
+
+    listing = client.get('/api/files', params={'path': 'firma'})
+    assert listing.status_code == 200
+    entries = listing.json()['entries']
+    assert [entry['name'] for entry in entries] == ['index.html']
+    assert entries[0]['size'] > 0
+    assert client.get('/api/files', params={'path': '../../etc'}).status_code == 403
+    assert client.get('/api/files', params={'path': 'escape'}).status_code == 403
