@@ -1,165 +1,132 @@
-import hashlib
-import hmac
-import os
-import secrets
-import sqlite3
-import time
+import hashlib, hmac, os, secrets, sqlite3, time
 from datetime import datetime, timezone
 from pathlib import Path
-
+import psutil
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr
 
-BASE_DIR = Path(__file__).resolve().parents[2]
-DB_PATH = Path(os.getenv("ENCiK_DB_PATH", str(BASE_DIR / "data" / "encik.db")))
-COOKIE_NAME = "encik_session"
-SESSION_TTL = 60 * 60 * 8
-COOKIE_SECURE = os.getenv("ENCiK_COOKIE_SECURE", "false").lower() == "true"
-ALLOWED_ORIGIN = os.getenv("ENCiK_ALLOWED_ORIGIN", "http://localhost:5173")
+BASE_DIR=Path(__file__).resolve().parents[2]
+DB_PATH=Path(os.getenv('ENCiK_DB_PATH',str(BASE_DIR/'data'/'encik.db')))
+COOKIE='encik_session'; TTL=28800
+SECURE=os.getenv('ENCiK_COOKIE_SECURE','false').lower()=='true'
+ORIGIN=os.getenv('ENCiK_ALLOWED_ORIGIN','http://localhost:5173')
+app=FastAPI(title='EnCiK VPS Manager API',version='0.3.0')
+app.add_middleware(CORSMiddleware,allow_origins=[ORIGIN],allow_credentials=True,allow_methods=['GET','POST'],allow_headers=['Content-Type'])
 
-app = FastAPI(title="EnCiK VPS Manager API", version="0.2.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[ALLOWED_ORIGIN],
-    allow_credentials=True,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
-)
-
-
-def connect_db():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(DB_PATH)
-    db.row_factory = sqlite3.Row
+def db_connect():
+    DB_PATH.parent.mkdir(parents=True,exist_ok=True)
+    db=sqlite3.connect(DB_PATH,timeout=10); db.row_factory=sqlite3.Row
+    db.execute('PRAGMA foreign_keys=ON'); db.execute('PRAGMA journal_mode=WAL'); db.execute('PRAGMA busy_timeout=10000')
     return db
-
-
-def password_hash(password: str, salt: bytes | None = None) -> str:
-    salt = salt or secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 310_000)
-    return salt.hex() + ":" + digest.hex()
-
-
-def verify_password(password: str, stored: str) -> bool:
+def hash_password(password,salt=None):
+    salt=salt or secrets.token_bytes(16)
+    return salt.hex()+':'+hashlib.pbkdf2_hmac('sha256',password.encode(),salt,310000).hex()
+def verify_password(password,stored):
     try:
-        salt_hex, digest_hex = stored.split(":", 1)
-        calculated = password_hash(password, bytes.fromhex(salt_hex)).split(":", 1)[1]
-        return hmac.compare_digest(calculated, digest_hex)
-    except (ValueError, TypeError):
-        return False
-
-
-def token_hash(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
+        salt,digest=stored.split(':',1)
+        return hmac.compare_digest(hash_password(password,bytes.fromhex(salt)).split(':',1)[1],digest)
+    except (ValueError,TypeError): return False
+def token_hash(token): return hashlib.sha256(token.encode()).hexdigest()
+def audit(db,user_id,action,detail=''):
+    db.execute('INSERT INTO audit_logs(user_id,action,detail,created_at) VALUES(?,?,?,?)',(user_id,action,detail[:500],datetime.now(timezone.utc).isoformat()))
 def init_db():
-    with connect_db() as db:
-        db.execute("""CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            password_hash TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('owner','administrator','operator','observer')),
-            active INTEGER NOT NULL DEFAULT 1,
-            created_at TEXT NOT NULL
-        )""")
-        db.execute("""CREATE TABLE IF NOT EXISTS sessions (
-            token_hash TEXT PRIMARY KEY,
-            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-            expires_at INTEGER NOT NULL
-        )""")
-        db.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)")
-        db.execute("DELETE FROM sessions WHERE expires_at < ?", (int(time.time()),))
-        owner_email = os.getenv("ENCiK_OWNER_EMAIL", "").strip().lower()
-        owner_password = os.getenv("ENCiK_OWNER_PASSWORD", "")
-        if owner_email and owner_password:
-            existing = db.execute("SELECT id FROM users WHERE email = ?", (owner_email,)).fetchone()
-            if not existing:
-                db.execute(
-                    "INSERT INTO users(email,password_hash,role,active,created_at) VALUES(?,?,?,?,?)",
-                    (owner_email, password_hash(owner_password), "owner", 1, datetime.now(timezone.utc).isoformat()),
-                )
-
-
+    with db_connect() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT NOT NULL UNIQUE COLLATE NOCASE,password_hash TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('owner','administrator','operator','observer')),active INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL)")
+        db.execute('CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,expires_at INTEGER NOT NULL)')
+        db.execute("CREATE TABLE IF NOT EXISTS audit_logs(id INTEGER PRIMARY KEY,user_id INTEGER,action TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL)")
+        db.execute('CREATE TABLE IF NOT EXISTS login_attempts(email TEXT PRIMARY KEY,failures INTEGER NOT NULL DEFAULT 0,locked_until INTEGER NOT NULL DEFAULT 0)')
+        db.execute('CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at)')
+        db.execute('CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at)')
+        db.execute('DELETE FROM sessions WHERE expires_at < ?',(int(time.time()),))
+        email=os.getenv('ENCiK_OWNER_EMAIL','').strip().lower(); password=os.getenv('ENCiK_OWNER_PASSWORD','')
+        if email and password and not db.execute('SELECT id FROM users WHERE email=?',(email,)).fetchone():
+            db.execute('INSERT INTO users(email,password_hash,role,active,created_at) VALUES(?,?,?,?,?)',(email,hash_password(password),'owner',1,datetime.now(timezone.utc).isoformat()))
 class LoginInput(BaseModel):
-    email: str = Field(min_length=3, max_length=254)
-    password: str = Field(min_length=1, max_length=200)
-
-
-def current_user(request: Request):
-    token = request.cookies.get(COOKIE_NAME)
-    if not token:
-        raise HTTPException(status_code=401, detail="Wymagane logowanie")
-    with connect_db() as db:
-        row = db.execute(
-            """SELECT users.id, users.email, users.role, users.active
-               FROM sessions JOIN users ON users.id = sessions.user_id
-               WHERE sessions.token_hash = ? AND sessions.expires_at >= ?""",
-            (token_hash(token), int(time.time())),
-        ).fetchone()
-    if not row or not row["active"]:
-        raise HTTPException(status_code=401, detail="Sesja wygasła lub konto jest zablokowane")
-    return {"id": row["id"], "email": row["email"], "role": row["role"]}
-
-
-@app.on_event("startup")
-def startup():
-    init_db()
-
-
-@app.get("/")
-def root():
-    return {"message": "EnCiK VPS Manager API", "docs": "/docs"}
-
-
-@app.get("/api/health")
-def health():
-    return {
-        "status": "online",
-        "service": "EnCiK VPS Manager API",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
-
-
-@app.post("/api/auth/login")
-def login(data: LoginInput, response: Response):
-    email = data.email.strip().lower()
-    with connect_db() as db:
-        user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
-        if not user or not user["active"] or not verify_password(data.password, user["password_hash"]):
-            raise HTTPException(status_code=401, detail="Nieprawidłowy e-mail lub hasło")
-        token = secrets.token_urlsafe(48)
-        expires = int(time.time()) + SESSION_TTL
-        db.execute("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)",
-                   (token_hash(token), user["id"], expires))
-    response.set_cookie(
-        COOKIE_NAME, token, httponly=True, secure=COOKIE_SECURE,
-        samesite="strict", max_age=SESSION_TTL, path="/",
-    )
-    return {"user": {"email": user["email"], "role": user["role"]}, "expires_in": SESSION_TTL}
-
-
-@app.get("/api/auth/me")
-def me(request: Request):
-    return {"user": current_user(request)}
-
-
-@app.post("/api/auth/logout")
-def logout(request: Request, response: Response):
-    token = request.cookies.get(COOKIE_NAME)
+    email:str=Field(min_length=3,max_length=254)
+    password:str=Field(min_length=1,max_length=200)
+class UserCreate(BaseModel):
+    email:EmailStr
+    password:str=Field(min_length=14,max_length=200)
+    role:str=Field(pattern='^(administrator|operator|observer)$')
+def current_user(request):
+    token=request.cookies.get(COOKIE)
+    if not token: raise HTTPException(401,'Wymagane logowanie')
+    with db_connect() as db:
+        row=db.execute('SELECT users.id,users.email,users.role,users.active FROM sessions JOIN users ON users.id=sessions.user_id WHERE sessions.token_hash=? AND sessions.expires_at>=?',(token_hash(token),int(time.time()))).fetchone()
+    if not row or not row['active']: raise HTTPException(401,'Sesja wygasła lub konto jest zablokowane')
+    return {'id':row['id'],'email':row['email'],'role':row['role']}
+def admin_user(request):
+    user=current_user(request)
+    if user['role'] not in ('owner','administrator'): raise HTTPException(403,'Brak uprawnień')
+    return user
+@app.on_event('startup')
+def startup(): init_db()
+@app.get('/')
+def root(): return {'message':'EnCiK VPS Manager API','docs':'/docs'}
+@app.get('/api/health')
+def health(): return {'status':'online','service':'EnCiK VPS Manager API','timestamp':datetime.now(timezone.utc).isoformat()}
+@app.post('/api/auth/login')
+def login(data:LoginInput,response:Response):
+    email=data.email.strip().lower(); now=int(time.time())
+    with db_connect() as db:
+        attempt=db.execute('SELECT failures,locked_until FROM login_attempts WHERE email=?',(email,)).fetchone()
+        if attempt and attempt['locked_until']>now: raise HTTPException(429,'Za dużo prób logowania. Spróbuj ponownie za 15 minut.')
+        user=db.execute('SELECT * FROM users WHERE email=?',(email,)).fetchone()
+        if not user or not user['active'] or not verify_password(data.password,user['password_hash']):
+            failures=(attempt['failures'] if attempt else 0)+1; locked=now+900 if failures>=5 else 0
+            db.execute('INSERT INTO login_attempts(email,failures,locked_until) VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET failures=excluded.failures,locked_until=excluded.locked_until',(email,failures,locked))
+            raise HTTPException(401,'Nieprawidłowy e-mail lub hasło')
+        db.execute('DELETE FROM login_attempts WHERE email=?',(email,))
+        token=secrets.token_urlsafe(48); db.execute('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',(token_hash(token),user['id'],now+TTL))
+        audit(db,user['id'],'logowanie','Poprawne logowanie')
+    response.set_cookie(COOKIE,token,httponly=True,secure=SECURE,samesite='strict',max_age=TTL,path='/')
+    return {'user':{'email':user['email'],'role':user['role']},'expires_in':TTL}
+@app.get('/api/auth/me')
+def me(request:Request): return {'user':current_user(request)}
+@app.post('/api/auth/logout')
+def logout(request:Request,response:Response):
+    token=request.cookies.get(COOKIE)
     if token:
-        with connect_db() as db:
-            db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
-    response.delete_cookie(COOKIE_NAME, path="/", httponly=True, secure=COOKIE_SECURE, samesite="strict")
-    return {"status": "wylogowano"}
-
-
-@app.get("/api/admin/summary")
-def admin_summary(request: Request):
-    user = current_user(request)
-    if user["role"] not in ("owner", "administrator"):
-        raise HTTPException(status_code=403, detail="Brak uprawnień")
-    with connect_db() as db:
-        users = db.execute("SELECT COUNT(*) AS count FROM users").fetchone()["count"]
-    return {"users": users, "role": user["role"]}
+        with db_connect() as db:
+            row=db.execute('SELECT user_id FROM sessions WHERE token_hash=?',(token_hash(token),)).fetchone()
+            db.execute('DELETE FROM sessions WHERE token_hash=?',(token_hash(token),))
+            if row: audit(db,row['user_id'],'wylogowanie')
+    response.delete_cookie(COOKIE,path='/',httponly=True,secure=SECURE,samesite='strict')
+    return {'status':'wylogowano'}
+@app.get('/api/system/metrics')
+def system_metrics(request:Request):
+    current_user(request); memory=psutil.virtual_memory(); disk=psutil.disk_usage('/'); net=psutil.net_io_counters()
+    return {'cpu_percent':psutil.cpu_percent(interval=0.15),'memory_percent':memory.percent,'memory_used_gb':round(memory.used/1024**3,2),'memory_total_gb':round(memory.total/1024**3,2),'disk_percent':disk.percent,'disk_used_gb':round(disk.used/1024**3,1),'disk_total_gb':round(disk.total/1024**3,1),'uptime_seconds':int(time.time()-psutil.boot_time()),'network_sent_mb':round(net.bytes_sent/1024**2,1),'network_recv_mb':round(net.bytes_recv/1024**2,1),'hostname':os.uname().nodename,'platform':os.uname().sysname,'timestamp':datetime.now(timezone.utc).isoformat()}
+@app.get('/api/admin/summary')
+def admin_summary(request:Request):
+    user=admin_user(request)
+    with db_connect() as db: count=db.execute('SELECT COUNT(*) AS n FROM users').fetchone()['n']
+    return {'users':count,'role':user['role']}
+@app.get('/api/admin/users')
+def list_users(request:Request):
+    admin_user(request)
+    with db_connect() as db: rows=db.execute('SELECT id,email,role,active,created_at FROM users ORDER BY id').fetchall()
+    return {'users':[dict(row) for row in rows]}
+@app.post('/api/admin/users')
+def create_user(data:UserCreate,request:Request):
+    actor=admin_user(request)
+    if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może dodawać konta')
+    with db_connect() as db:
+        if db.execute('SELECT id FROM users WHERE email=?',(str(data.email).lower(),)).fetchone(): raise HTTPException(409,'Konto z tym adresem już istnieje')
+        db.execute('INSERT INTO users(email,password_hash,role,active,created_at) VALUES(?,?,?,?,?)',(str(data.email).lower(),hash_password(data.password),data.role,1,datetime.now(timezone.utc).isoformat()))
+        audit(db,actor['id'],'utworzenie_konta',str(data.email)+' / '+data.role)
+    return {'status':'utworzono'}
+@app.post('/api/admin/users/{user_id}/toggle')
+def toggle_user(user_id:int,request:Request):
+    actor=admin_user(request)
+    with db_connect() as db:
+        target=db.execute('SELECT id,email,role,active FROM users WHERE id=?',(user_id,)).fetchone()
+        if not target: raise HTTPException(404,'Nie znaleziono konta')
+        if target['role']=='owner': raise HTTPException(403,'Konto właściciela jest chronione')
+        if actor['role']!='owner': raise HTTPException(403,'Tylko właściciel może blokować konta')
+        if actor['id']==user_id: raise HTTPException(400,'Nie możesz zablokować własnego konta')
+        active=0 if target['active'] else 1; db.execute('UPDATE users SET active=? WHERE id=?',(active,user_id))
+        if not active: db.execute('DELETE FROM sessions WHERE user_id=?',(user_id,))
+        audit(db,actor['id'],'zmiana_statusu_konta',target['email']+' / '+('aktywne' if active else 'zablokowane'))
+    return {'active':bool(active)}
