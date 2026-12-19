@@ -21,7 +21,7 @@ Autorski panel administracyjny VPS. Interfejs po polsku, ciemny styl z neonowymi
 - Odczyt usług systemowych bez możliwości ich uruchamiania lub zatrzymywania.
 - Menedżer plików tylko do odczytu z ograniczeniem katalogu i ochroną przed path traversal oraz symlinkami poza katalogiem.
 - Podgląd metadanych wewnętrznej bazy SQLite.
-- Ręczne kopie bazy danych zapisywane poza katalogiem publicznym z uprawnieniami 0600.
+- Ręczne i codzienne automatyczne kopie bazy danych, zapisywane poza katalogiem publicznym z uprawnieniami 0600; automatyczna retencja obejmuje 30 najnowszych kopii.
 - Konfiguracja wdrożeniowa Nginx i systemd oraz kontrola plików wdrożeniowych w CI.
 
 ## Moduły wymagające dalszych prac
@@ -30,7 +30,7 @@ Autorski panel administracyjny VPS. Interfejs po polsku, ciemny styl z neonowymi
 - Integracja z zewnętrznymi bazami danych.
 - Odczyt DNS, kontrola certyfikatów TLS i dostępności domen.
 - Operacje zapisu w menedżerze plików oraz zarządzanie usługami.
-- Przywracanie i harmonogram kopii zapasowych.
+- Przywracanie kopii zapasowych oraz pobieranie plików kopii z poziomu panelu.
 - Bezpieczny agent VPS, terminal i asystent AI. Te funkcje pozostają zablokowane do czasu wdrożenia izolacji, zatwierdzania operacji i pełnego audytu.
 
 ## Uruchomienie lokalne
