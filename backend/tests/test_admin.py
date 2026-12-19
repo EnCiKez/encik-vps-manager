@@ -313,3 +313,16 @@ def test_owner_can_create_private_database_backup(client, tmp_path, monkeypatch)
     listed = client.get('/api/system/backups')
     assert listed.status_code == 200
     assert listed.json()['backups'][0]['name'] == backup['name']
+
+
+def test_database_info_exposes_only_safe_metadata(client):
+    login(client)
+    response = client.get('/api/system/database')
+    assert response.status_code == 200
+    data = response.json()
+    assert data['engine'] == 'SQLite'
+    assert data['database'] == 'EnCiK VPS Manager'
+    assert data['table_count'] >= 5
+    names = {table['name'] for table in data['tables']}
+    assert {'users', 'sessions', 'audit_logs'}.issubset(names)
+    assert 'path' not in data
