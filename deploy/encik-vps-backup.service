@@ -1,0 +1,24 @@
+[Unit]
+Description=EnCiK VPS Manager automatic database backup
+After=network.target
+
+[Service]
+Type=oneshot
+User=encik
+Group=encik
+WorkingDirectory=/opt/encik-vps-manager/backend
+EnvironmentFile=/etc/encik-vps-manager.env
+ExecStart=/opt/encik-vps-manager/backend/.venv/bin/python /opt/encik-vps-manager/deploy/backup_db.py
+NoNewPrivileges=true
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/encik-vps-manager/data
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
