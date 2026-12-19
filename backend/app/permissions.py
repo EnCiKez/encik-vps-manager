@@ -8,6 +8,7 @@ AVAILABLE_PERMISSIONS = [
     "services.read", "services.manage", "databases.read", "databases.manage",
     "domains.read", "domains.manage", "files.read", "files.write",
     "backups.read", "backups.create", "audit.read", "users.read", "users.manage",
+    "approvals.read", "approvals.request", "approvals.manage",
 ]
 
 ROLE_PERMISSIONS = {
@@ -17,10 +18,11 @@ ROLE_PERMISSIONS = {
         "services.read", "services.manage", "databases.read", "databases.manage",
         "domains.read", "domains.manage", "files.read", "files.write",
         "backups.read", "backups.create", "audit.read", "users.read",
+        "approvals.read", "approvals.request",
     ],
     "operator": [
         "dashboard.read", "monitoring.read", "sites.read", "services.read",
-        "databases.read", "domains.read", "files.read",
+        "databases.read", "domains.read", "files.read", "approvals.request",
     ],
     "observer": [
         "dashboard.read", "monitoring.read", "sites.read", "services.read",
