@@ -294,3 +294,20 @@ def test_file_manager_is_read_only_and_blocks_path_traversal(client, tmp_path, m
     assert entries[0]['size'] > 0
     assert client.get('/api/files', params={'path': '../../etc'}).status_code == 403
     assert client.get('/api/files', params={'path': 'escape'}).status_code == 403
+
+
+def test_owner_can_create_private_database_backup(client, tmp_path, monkeypatch):
+    from backend.app import main
+
+    backup_dir = tmp_path / 'private-backups'
+    monkeypatch.setattr(main, 'BACKUP_DIR', backup_dir)
+    login(client)
+    created = client.post('/api/system/backups')
+    assert created.status_code == 200
+    backup = created.json()['backup']
+    backup_path = backup_dir / backup['name']
+    assert backup_path.exists()
+    assert backup_path.stat().st_mode & 0o777 == 0o600
+    listed = client.get('/api/system/backups')
+    assert listed.status_code == 200
+    assert listed.json()['backups'][0]['name'] == backup['name']
