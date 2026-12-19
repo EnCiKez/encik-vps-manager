@@ -36,10 +36,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Kontrola składni skryptu wdrożeniowego
-        run: bash -n deploy/deploy.sh
+      - name: Kontrola składni skryptów wdrożeniowych
+        run: |
+          bash -n deploy/deploy.sh
+          python -m py_compile deploy/backup_db.py
       - name: Kontrola plików wdrożeniowych
         run: |
           test -s deploy/encik-vps-manager.service
           test -s deploy/control.encik.pl.nginx.conf
           test -s deploy/README.md
+          test -s deploy/encik-vps-backup.service
+          test -s deploy/encik-vps-backup.timer
