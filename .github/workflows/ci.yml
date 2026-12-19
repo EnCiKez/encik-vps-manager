@@ -1,7 +1,7 @@
 name: Kontrola jakości
 on:
   push:
-    branches: [main]
+    branches: [main, "hardening/**"]
   pull_request:
     branches: [main]
 jobs:
