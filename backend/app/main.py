@@ -5,6 +5,7 @@ import psutil
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, EmailStr
+from .permissions import permissions_for_role
 
 BASE_DIR=Path(__file__).resolve().parents[2]
 DB_PATH=Path(os.getenv('ENCiK_DB_PATH',str(BASE_DIR/'data'/'encik.db')))
@@ -140,3 +141,10 @@ def list_audit(request:Request):
             FROM audit_logs LEFT JOIN users ON users.id=audit_logs.user_id
             ORDER BY audit_logs.id DESC LIMIT 200""").fetchall()
     return {'events':[dict(row) for row in rows]}
+
+
+@app.get('/api/auth/permissions')
+def auth_permissions(request:Request):
+    """Uprawnienia bieżącego konta; źródłem prawdy pozostaje backend."""
+    user=current_user(request)
+    return {'role':user['role'],'permissions':permissions_for_role(user['role'])}
