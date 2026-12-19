@@ -67,7 +67,7 @@ const permissionOptions = [
  ["dashboard.read","Pulpit"],["monitoring.read","Monitoring"],["sites.read","Podgląd stron"],["sites.manage","Zarządzanie stronami"],
  ["services.read","Podgląd usług"],["services.manage","Zarządzanie usługami"],["databases.read","Podgląd baz danych"],["databases.manage","Zarządzanie bazami danych"],
  ["domains.read","Podgląd domen"],["domains.manage","Zarządzanie domenami"],["files.read","Odczyt plików"],["files.write","Modyfikowanie plików"],
- ["backups.read","Podgląd kopii"],["backups.create","Tworzenie kopii"],["audit.read","Historia działań"],["users.read","Podgląd użytkowników"],["users.manage","Zarządzanie użytkownikami"]
+ ["backups.read","Podgląd kopii"],["backups.create","Tworzenie kopii"],["approvals.read","Podgląd wniosków"],["approvals.request","Wysyłanie wniosków"],["approvals.manage","Rozpatrywanie wniosków"],["audit.read","Historia działań"],["users.read","Podgląd użytkowników"],["users.manage","Zarządzanie użytkownikami"]
 ];
 
 const roleTemplates = [
