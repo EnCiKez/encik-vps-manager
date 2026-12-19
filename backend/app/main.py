@@ -491,7 +491,6 @@ def list_files(request: Request, path: str = "", limit: int = 200):
     parent_relative = target.parent.relative_to(root) if target != root else None
     parent_path = "" if parent_relative == Path(".") else str(parent_relative) if parent_relative is not None else None
     return {
-        "root": str(root),
         "path": current_path,
         "parent": parent_path,
         "entries": entries,
