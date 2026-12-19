@@ -327,3 +327,29 @@ def test_database_info_exposes_only_safe_metadata(client):
     names = {table['name'] for table in data['tables']}
     assert {'users', 'sessions', 'audit_logs'}.issubset(names)
     assert 'path' not in data
+
+
+def test_scheduled_backup_script_creates_verified_private_copy(client, tmp_path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from backend.app import main
+
+    backup_dir = tmp_path / 'scheduled-backups'
+    env = os.environ.copy()
+    env['ENCiK_DB_PATH'] = str(main.DB_PATH)
+    env['ENCiK_BACKUP_DIR'] = str(backup_dir)
+    result = subprocess.run(
+        [sys.executable, 'deploy/backup_db.py'],
+        cwd=str(main.BASE_DIR.parent),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    backups = list(backup_dir.glob('encik-auto-*.db'))
+    assert len(backups) == 1
+    assert backups[0].stat().st_mode & 0o777 == 0o600
+    with __import__('sqlite3').connect(backups[0]) as backup:
+        assert backup.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
