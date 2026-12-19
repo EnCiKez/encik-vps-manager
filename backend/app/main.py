@@ -19,6 +19,7 @@ from .permissions import AVAILABLE_PERMISSIONS, permissions_for_role
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 DB_PATH = Path(os.getenv("ENCiK_DB_PATH", str(BASE_DIR / "data" / "encik.db")))
+FILES_ROOT = Path(os.getenv("ENCiK_FILES_ROOT", "/var/www")).resolve()
 COOKIE = "encik_session"
 TTL = 28800
 SECURE = os.getenv("ENCiK_COOKIE_SECURE", "false").lower() == "true"
@@ -356,6 +357,53 @@ def logout(request: Request, response: Response):
 def auth_permissions(request: Request):
     user = current_user(request)
     return {"role": user["role"], "permissions": user_permissions(user)}
+
+
+
+@app.get("/api/files")
+def list_files(request: Request, path: str = "", limit: int = 200):
+    require_permission(request, "files.read")
+    if limit < 1 or limit > 500:
+        raise HTTPException(422, "Limit musi mieścić się w zakresie 1–500")
+    try:
+        root = FILES_ROOT.resolve()
+        target = (root / path).resolve()
+        target.relative_to(root)
+    except (OSError, ValueError):
+        raise HTTPException(403, "Niedozwolona ścieżka")
+    if not target.exists() or not target.is_dir():
+        raise HTTPException(404, "Katalog nie istnieje")
+    entries = []
+    try:
+        children = sorted(target.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower()))
+        for item in children:
+            if item.name.startswith("."):
+                continue
+            try:
+                resolved = item.resolve()
+                resolved.relative_to(root)
+                stat = item.stat()
+            except (OSError, ValueError):
+                continue
+            relative = str(resolved.relative_to(root))
+            entries.append({
+                "name": item.name,
+                "path": relative,
+                "is_dir": item.is_dir(),
+                "size": stat.st_size if item.is_file() else None,
+                "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(),
+            })
+            if len(entries) >= limit:
+                break
+    except PermissionError:
+        raise HTTPException(403, "Brak uprawnień systemowych do odczytu katalogu")
+    return {
+        "root": str(root),
+        "path": str(target.relative_to(root)),
+        "parent": str(target.parent.relative_to(root)) if target != root else None,
+        "entries": entries,
+        "count": len(entries),
+    }
 
 
 @app.get("/api/system/services")
