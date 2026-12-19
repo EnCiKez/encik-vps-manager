@@ -3,6 +3,13 @@
 Uprawnienia są wyliczane po stronie serwera. Frontend może ich używać
 do prezentacji interfejsu, ale nigdy nie zastępuje kontroli endpointów.
 """
+AVAILABLE_PERMISSIONS = [
+    "dashboard.read", "monitoring.read", "sites.read", "sites.manage",
+    "services.read", "services.manage", "databases.read", "databases.manage",
+    "domains.read", "domains.manage", "files.read", "files.write",
+    "backups.read", "backups.create", "audit.read", "users.read", "users.manage",
+]
+
 ROLE_PERMISSIONS = {
     "owner": ["*"],
     "administrator": [
